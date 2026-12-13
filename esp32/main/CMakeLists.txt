@@ -39,6 +39,7 @@ set(GADGET_SRCS
     "bug_report.c"
     "ota.c"
     "image_fetch.c"
+    "msw_play.c"
     "session_image.c"
     "mg_face.c"
     "mg_face_core.c"
@@ -95,6 +96,7 @@ set(GADGET_REQUIRES
     mbedtls
     efuse
     muse
+    minimp3
     muse_gadget_ble
     muse_image_id
     # WebAssembly apps (CONFIG_MUSE_WASM_APPS); without them it builds nothing.

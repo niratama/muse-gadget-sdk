@@ -18,6 +18,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "sdkconfig.h"
 
@@ -91,6 +92,15 @@ static inline bool image_fetch_busy(void) { return false; }
 #endif
 void image_fetch_release(void);
 unsigned image_fetch_drawn(void);
+
+// museStopWatch: streams a VM file in parts (for voice.play / sound.play).
+// sink returns 0 to continue, >0 to restart from offset 0, <0 to stop.
+typedef int (*image_fetch_sink_cb)(const uint8_t *data, size_t len, void *user);
+typedef void (*image_fetch_stream_cb)(size_t total, const char *code,
+                                      const char *message, void *user);
+bool image_fetch_vm_stream(const char *path, size_t max, image_fetch_sink_cb sink,
+                           image_fetch_stream_cb done, void *user,
+                           const char **code, const char **message);
 
 #ifdef __cplusplus
 }

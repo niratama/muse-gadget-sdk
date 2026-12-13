@@ -108,6 +108,29 @@ int muse_voice_notes_saved(void);
  * after it stay. */
 void muse_voice_notes_forget(void);
 
+/* museStopWatch: another audio source (local TTS / sound.play) the voice task
+ * plays when idle, 16 kHz mono like replies. */
+typedef struct {
+    bool (*ready)(void);
+    size_t (*read)(int16_t *mono, size_t max);
+    bool (*done)(void);
+    void (*stop)(void);
+} muse_voice_player_t;
+void muse_voice_set_player(const muse_voice_player_t *player);
+const muse_voice_player_t *muse_voice_get_player(void);
+void muse_voice_player_kick(void);
+
+/* museStopWatch: a local voice (or voice.play) for Muse's replies. */
+typedef struct {
+    bool (*start)(const char *text);
+    int (*read)(int16_t *mono, size_t max);
+    uint32_t (*says)(void);
+    bool (*say_live)(void);
+    void (*cancel)(void);
+} muse_reply_voice_t;
+void muse_reply_voice_set(const muse_reply_voice_t *voice);
+const muse_reply_voice_t *muse_reply_voice(void);
+
 /* A voice note over Wi-Fi is under way (recorded, going up, or its reply on
  * its way; a saved note going up too) or a call is on. Any task. */
 bool muse_voice_wifi_busy(void);

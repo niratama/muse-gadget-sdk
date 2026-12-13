@@ -417,6 +417,8 @@ if(IDF_TARGET STREQUAL "esp32s31")
     list(APPEND muse_priv_requires esp_driver_jpeg esp_driver_ppa)
 endif()
 list(APPEND muse_priv_requires muse_wakeword)   # registers empty unless MUSE_WAKEWORD_ENABLE
+# museStopWatch: device guide, memory monitor, side chat, Web settings/QR (components/muse_diy_stopwatch/ui).
+list(APPEND muse_priv_requires ui)
 
 idf_component_register(
     SRCS ${srcs}

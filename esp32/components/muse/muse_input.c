@@ -2159,6 +2159,12 @@ static bool console_command(char *line, bool whole)
     if (whole && s_console_hook && s_console_hook(line)) {
         return true;
     }
+    if (whole && !strncmp(line, "msw.", 4)) {   /* museStopWatch: msw_mem.c */
+        extern bool msw_console(const char *line) __attribute__((weak));
+        if (msw_console) {
+            return msw_console(line);
+        }
+    }
 #if CONFIG_MUSE_MIRROR
     if (whole && (!strcmp(line, "mirror") || !strncmp(line, "mirror=", 7))) {
         muse_mirror_serial_session(line[6] ? atoi(line + 7) : 0);

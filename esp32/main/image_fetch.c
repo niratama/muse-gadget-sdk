@@ -1073,6 +1073,132 @@ static bool start(const char *target, bool vm, int row, int gray_levels,
     return true;
 }
 
+// museStopWatch: streams a VM file in Range requests (used by msw_play.c).
+typedef struct {
+    fetch_t f;
+    size_t max;
+    image_fetch_sink_cb sink;
+    image_fetch_stream_cb stream_done;
+} stream_fetch_t;
+
+static const char *stream_parts(stream_fetch_t *ff, size_t *total, const char **message) {
+    fetch_t *f = &ff->f;
+    const size_t cap = 16 * 1024;
+    uint8_t *buf = heap_caps_malloc(cap, VM_CAPS);
+    if (!buf) {
+        *message = "failed to allocate";
+        return "out_of_memory";
+    }
+    const char *code = NULL;
+    size_t len = 0;
+    for (int restarts = 0;;) {
+        int got = vm_read(f, buf, cap);
+        if (got < 0) {
+            *message = f->timed_out ? "download timed out" : "download failed";
+            code = "download_failed";
+            break;
+        }
+        if (got > 0) {
+            if (len + (size_t)got > ff->max) {
+                *message = "the file is larger than allowed";
+                code = "too_large";
+                break;
+            }
+            int r = ff->sink(buf, (size_t)got, f->user);
+            if (r < 0) {
+                code = "stopped";
+                break;
+            }
+            if (r > 0) {
+                if (++restarts > 2) {
+                    *message = "the file was asked for again too often";
+                    code = "download_failed";
+                    break;
+                }
+                f->next_offset = 0;
+                f->body_len = f->body_pos = 0;
+                f->eof = false;
+                len = 0;
+                f->deadline_us = esp_timer_get_time() + FETCH_DEADLINE_MS * 1000LL;
+                continue;
+            }
+            len += (size_t)got;
+            f->deadline_us = esp_timer_get_time() + FETCH_DEADLINE_MS * 1000LL;
+        }
+        if (got < (int)cap || (f->eof && f->body_pos == f->body_len)) break;
+    }
+    free(buf);
+    *total = len;
+    return code;
+}
+
+static void stream_task(void *arg) {
+    stream_fetch_t *ff = arg;
+    fetch_t *f = &ff->f;
+    f->deadline_us = esp_timer_get_time() + FETCH_DEADLINE_MS * 1000LL;
+    image_fetch_result_t result = { .code = "download_failed" };
+    char msg[64];
+    size_t total = 0;
+    const char *message = NULL;
+    const char *code = vm_open(f, &result, msg, sizeof(msg)) ? stream_parts(ff, &total, &message)
+                                                             : "download_failed";
+    if (!message) message = result.message;
+    ESP_LOGI(TAG, "file %s: %s, %u bytes in parts", f->url, code ? code : "done", (unsigned)total);
+    free(f->body);
+    free(f->url);
+    atomic_store(&s_busy, false);
+    ff->stream_done(total, code, message ? message : "", f->user);
+    free(ff);
+    vTaskDelete(NULL);
+}
+
+bool image_fetch_vm_stream(const char *path, size_t max, image_fetch_sink_cb sink,
+                           image_fetch_stream_cb done, void *user,
+                           const char **code, const char **message) {
+    const char *name = path + strspn(path, "/");
+    if (!*name) {
+        *code = "invalid_params";
+        *message = "path names no file";
+        return false;
+    }
+    bool expected = false;
+    if (!atomic_compare_exchange_strong(&s_busy, &expected, true)) {
+        *code = "busy";
+        *message = "another download is still running";
+        return false;
+    }
+    if (!s_vm.lock && !(s_vm.lock = xSemaphoreCreateMutex())) {
+        atomic_store(&s_busy, false);
+        *code = "out_of_memory";
+        *message = "failed to allocate";
+        return false;
+    }
+    stream_fetch_t *ff = calloc(1, sizeof(*ff));
+    fetch_t *f = ff ? &ff->f : NULL;
+    if (f) f->url = vm_request_path(path);
+    bool ok = f && f->url && vm_allocate_body(f, FETCH_STACK_BYTES, 0);
+    if (ok) {
+        f->vm = true;
+        f->user = user;
+        ff->max = max;
+        ff->sink = sink;
+        ff->stream_done = done;
+        ok = xTaskCreate(stream_task, "vm_file", FETCH_STACK_BYTES, ff, 4, NULL) == pdPASS;
+    }
+    if (!ok) {
+        if (f) {
+            free(f->body);
+            free(f->url);
+        }
+        free(ff);
+        atomic_store(&s_busy, false);
+        *code = "out_of_memory";
+        *message = "failed to start the download";
+        return false;
+    }
+    return true;
+}
+
 bool image_fetch_start(const char *url, int row, image_fetch_done_cb done,
                        void *user, const char **code, const char **message) {
     return start(url, false, row, 0, done, user, code, message);
@@ -1130,5 +1256,13 @@ bool image_fetch_start_vm(const char *path, int row, image_fetch_done_cb done,
 bool image_fetch_claim(void) { return true; }
 void image_fetch_release(void) {}
 unsigned image_fetch_drawn(void) { return 0; }
+bool image_fetch_vm_stream(const char *path, size_t max, image_fetch_sink_cb sink,
+                           image_fetch_stream_cb done, void *user,
+                           const char **code, const char **message) {
+    (void)path; (void)max; (void)sink; (void)done; (void)user;
+    *code = "unsupported";
+    *message = "no display";
+    return false;
+}
 
 #endif

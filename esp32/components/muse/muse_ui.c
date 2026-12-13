@@ -550,6 +550,8 @@ static bool s_caption_shown;
 #endif
 static lv_obj_t *s_state_lbl;
 static lv_obj_t *s_name_lbl;    /* this gadget's own name, to tell it from the next one */
+static lv_obj_t *s_cv_lbl;      /* museStopWatch: "CV: ..." while voice.play's voice speaks */
+const char *msw_voice_credit(void) __attribute__((weak));
 static lv_obj_t *s_power_lbl;
 static lv_obj_t *s_caption_lbl;
 static lv_obj_t *s_reply_lbl;   /* full layout: the reply's page while answering */
@@ -2181,6 +2183,14 @@ static void build_screen(void)
                           : muse_board->rim_controls ? 84 : s_small ? 30 : 56 + s_dy, s_small);
 #endif
 
+    /* museStopWatch: whose voice voice.play plays, dim near the bottom. */
+    s_cv_lbl = make_label(face, caption_font(), COLOR_DIM);
+    lv_obj_set_size(s_cv_lbl, 240, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(s_cv_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_cv_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_cv_lbl, LV_ALIGN_BOTTOM_MID, 0, -40);
+    lv_obj_add_flag(s_cv_lbl, LV_OBJ_FLAG_HIDDEN);
+
     s_caption_lbl = make_label(face, font_pick(caption_font(), &lv_font_unscii_8), COLOR_CAPTION);
 #if CONFIG_MUSE_EMOJI
     if (!s_small) {
@@ -3144,6 +3154,17 @@ static void update_card_wake(void)
 
 static void update_chrome(float now)
 {
+    if (s_cv_lbl) {
+        const char *cv = msw_voice_credit ? msw_voice_credit() : NULL;
+        if (cv) {
+            char t[64];
+            snprintf(t, sizeof(t), "CV: %s", cv);
+            if (strcmp(t, lv_label_get_text(s_cv_lbl)) != 0) {
+                lv_label_set_text(s_cv_lbl, t);
+            }
+        }
+        lv_obj_set_flag(s_cv_lbl, LV_OBJ_FLAG_HIDDEN, !cv);
+    }
     muse_options_ui_tick(face_shown() && !muse_voice_in_call() && !s_image_dsc.data &&
                          muse_state_mode(NULL) != MUSE_MODE_LISTENING &&
                          lv_obj_has_flag(s_pair, LV_OBJ_FLAG_HIDDEN));

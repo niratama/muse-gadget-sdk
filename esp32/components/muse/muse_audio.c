@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
 #include "esp_heap_caps.h"
@@ -58,9 +59,10 @@ static int64_t s_short_logged_us;   /* each refused open logs, at most once in 1
 /* Opening, closing and the volume and gain setters, which other tasks call:
  * with a board-switched codec supply, none may reach a codec mid-switch. */
 static SemaphoreHandle_t s_lock;
-static int16_t s_in_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
-static int16_t s_in_mono[MUSE_AUDIO_CHUNK];
-static int16_t s_out_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
+/* museStopWatch: PSRAM (EXT_RAM_BSS_ATTR): I2S copies to/from its own DMA buffers. */
+static EXT_RAM_BSS_ATTR int16_t s_in_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
+static EXT_RAM_BSS_ATTR int16_t s_in_mono[MUSE_AUDIO_CHUNK];
+static EXT_RAM_BSS_ATTR int16_t s_out_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
 
 /* One-pole high-pass on the mixed mic signal. */
 static float s_hpf_a;
@@ -665,6 +667,9 @@ void muse_audio_write_end(void)
     }
 }
 
+/* museStopWatch: sound.play's audio, added over what is played (main/msw_play.c). */
+void msw_audio_overlay(int16_t *mono, size_t n) __attribute__((weak));
+
 esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
 {
     bool mirror_only = muse_mirror_audio_playback(mono, frames);
@@ -682,14 +687,21 @@ esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
         bool mute = mirror_only || !muse_settings_speaker_on() || muse_motion_quiet();
         /* Pieces that stay in one DMA buffer, so a barge-in's clear knows where each went (muse_audio_tx.h). */
         size_t n = muse_audio_tx_note_begin(frames > MUSE_AUDIO_CHUNK ? MUSE_AUDIO_CHUNK : frames);
+        const int16_t *src = mono;
+        if (msw_audio_overlay) {
+            static EXT_RAM_BSS_ATTR int16_t mixed[MUSE_AUDIO_CHUNK];
+            memcpy(mixed, mono, n * sizeof(int16_t));
+            msw_audio_overlay(mixed, n);   /* also when muted: it keeps its pace */
+            src = mixed;
+        }
         for (size_t i = 0; i < n; i++) {
-            s_out_stereo[2 * i] = mute ? 0 : mono[i];
-            s_out_stereo[2 * i + 1] = mute ? 0 : mono[i];
+            s_out_stereo[2 * i] = mute ? 0 : src[i];
+            s_out_stereo[2 * i + 1] = mute ? 0 : src[i];
         }
         if (esp_codec_dev_write(s_spk, s_out_stereo, n * CHANNELS * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
             return ESP_FAIL;
         }
-        muse_audio_tx_note_write(mono, n, mute);   /* in the DMA now: what a clear can hand back */
+        muse_audio_tx_note_write(src, n, mute);   /* in the DMA now: what a clear can hand back */
         mono += n;
         frames -= n;
     }
@@ -724,7 +736,7 @@ void muse_audio_chirp(int rising)
     return;
 #endif
     enum { MS = 90, N = MUSE_AUDIO_RATE * MS / 1000 };
-    static int16_t buf[N];
+    static EXT_RAM_BSS_ATTR int16_t buf[N];   /* museStopWatch: PSRAM */
     float f0 = rising ? 620.0f : 980.0f;
     float f1 = rising ? 1180.0f : 560.0f;
     float phase = 0;

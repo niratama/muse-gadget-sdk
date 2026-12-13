@@ -4669,6 +4669,20 @@ static cJSON *on_ws_command(
         return voice_configure_command(params);
     }
 #endif
+    /* museStopWatch: stopwatch.doc / side.* / voice.play / sound.play. */
+    {
+        extern cJSON *msw_doc_command(const char *command, const cJSON *params) __attribute__((weak));
+        if (msw_doc_command && (strcmp(command, "stopwatch.doc") == 0 || strncmp(command, "side.", 5) == 0)) {
+            cJSON *r = msw_doc_command(command, params);
+            if (r) return r;
+        }
+    }
+#if CONFIG_HOMEHUB_DISPLAY_COMMANDS
+    if (strcmp(command, "voice.play") == 0 || strcmp(command, "sound.play") == 0) {
+        extern cJSON *msw_play_command(const char *command, const cJSON *params);
+        return msw_play_command(command, params);
+    }
+#endif
 #if CONFIG_HOMEHUB_SENSECAP_SENSORS
     if (strcmp(command, "sensors.read") == 0) {
         return sensecap_sensors_command();
@@ -6617,6 +6631,10 @@ void app_run(void) {
     noise_ctrl_set_command_cb(on_ws_command);
     noise_ctrl_set_agent_name_cb(led_status_set_title);
     mg_face_start();   // the avatar face: reads its picture over this session
+    {
+        extern void msw_mem_start(void) __attribute__((weak));
+        if (msw_mem_start) msw_mem_start();
+    }
     heap_snapshot("after noise_ctrl_init");
 #if CONFIG_HOMEHUB_BLE_COMMANDS
     ble_commands_init(&s_ble_cmd_ops);

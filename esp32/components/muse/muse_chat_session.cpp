@@ -3866,6 +3866,19 @@ struct selftest_t {
     size_t n;
 };
 
+/* museStopWatch: the chat session's MP3 buffer (voice.play / sound.play stream through it). */
+extern "C" uint8_t *muse_hatch_mp3_buffer(size_t *len)
+{
+    *len = MP3_BUF;
+    return s_turn.mp3;
+}
+
+/* museStopWatch: a voice turn waits for Muse's reply (voice.play may speak it). */
+extern "C" bool muse_hatch_voice_waiting(void)
+{
+    return s_turn.phase == P_WAIT_REPLY && !s_turn.text && !s_turn.incoming;
+}
+
 /* minimp3 wants ~16 KB of stack, more than the voice task has. */
 extern "C" size_t muse_hatch_mp3_selftest(int16_t **pcm_out)
 {
