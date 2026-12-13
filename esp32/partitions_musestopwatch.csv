@@ -1,0 +1,30 @@
+# museStopWatch: partitions_muse.csv plus the sanoTTS-jp model, dictionary, and Noto JP font.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Name,    Type, SubType, Offset,   Size,    Flags
+# Boards with the full UI (16 MB+ flash). Dual-OTA with rollback.
+# sano_model, sano_dict, and msw_font keep the exact offsets used by existing
+# StopWatch flashes and are listed in MUSE_KEEP_PARTITIONS (muse_owner_keys.h)
+# so owner_data.c preserves them across pairing/owner changes.
+nvs,       data, nvs,     0x11000,  0xC000,
+otadata,   data, ota,     0x1D000,  0x2000,
+phy_init,  data, phy,     0x1F000,  0x1000,
+ota_0,     app,  ota_0,   0x20000,  4M,
+ota_1,     app,  ota_1,   0x420000, 4M,
+prod_data, data, 0x40,    0x820000, 0x1000,
+prod_bak,  data, 0x41,    0x821000, 0x1000,
+sano_model, data, 0x50,   0x830000, 0xC0000,
+sano_dict,  data, 0x51,   0x8F0000, 0x100000,
+msw_font,   data, 0x52,   0xF00000, 0x100000,

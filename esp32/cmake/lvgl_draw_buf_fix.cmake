@@ -503,7 +503,8 @@ function(muse_lvgl_draw_buf_fix_target target fixed lvgl_dir)
         # includes need the original's directory, in the directory scope that
         # compiles the target.
         get_filename_component(src_dir "${lvgl_dir}/${rel}" DIRECTORY)
-        set_source_files_properties("${copy}" TARGET_DIRECTORY ${target} PROPERTIES INCLUDE_DIRECTORIES "${src_dir}")
+        file(TO_CMAKE_PATH "${src_dir}" src_dir)
+        set_property(SOURCE "${copy}" TARGET_DIRECTORY ${target} APPEND PROPERTY COMPILE_OPTIONS "-I${src_dir}")
     endforeach()
     set_property(TARGET ${target} PROPERTY SOURCES ${srcs})
 endfunction()

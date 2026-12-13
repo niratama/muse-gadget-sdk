@@ -347,7 +347,8 @@ function(muse_lvgl_transform_fix_target target fixed src)
     # ("lv_draw_sw.h", "blend/...") need the original's directory, in the
     # directory scope that compiles the target.
     get_filename_component(src_dir "${src}" DIRECTORY)
-    set_source_files_properties("${fixed}" TARGET_DIRECTORY ${target} PROPERTIES INCLUDE_DIRECTORIES "${src_dir}")
+    file(TO_CMAKE_PATH "${src_dir}" src_dir)
+    set_property(SOURCE "${fixed}" TARGET_DIRECTORY ${target} APPEND PROPERTY COMPILE_OPTIONS "-I${src_dir}")
 endfunction()
 
 # In an ESP-IDF project build (after project()): compile the fixed copy in

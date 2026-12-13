@@ -1,0 +1,19 @@
+# museStopWatch overlay (loaded last, after sdkconfig.muse-m5stack-stopwatch).
+# Japanese replies need the CJK caption font.
+CONFIG_MUSE_CJK_FONT=y
+# Settings > QR (AP Mode QR / Web QR) draws its codes with LVGL's QR widget.
+CONFIG_LV_USE_QRCODE=y
+
+# museStopWatch: task list and CPU stats for the serial RAM report (>msw.mem, >msw.cpu).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# museStopWatch: the two draw threads used about 1.8 KB of 8 KB.
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=5120
+
+# museStopWatch: partitions_muse.csv plus sanoTTS-jp's model/dict and Noto JP font partitions.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_musestopwatch.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_musestopwatch.csv"
+
+# museStopWatch: smaller voice session buffers (saves PSRAM and keeps internal RAM headroom).
+CONFIG_MUSE_HATCH_COMPACT_BUFFERS=y
