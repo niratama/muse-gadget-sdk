@@ -85,6 +85,12 @@ extern "C" {
 #include "muse_chat_priv.h"
 #include "muse_options.h"
 #include "sdkconfig.h"
+#if !CONFIG_HOMEHUB_VOICE
+#define MSW_REPLY_VOICE 1   /* museStopWatch: replies spoken by a local voice (muse_reply_voice) */
+extern "C" {
+#include "muse_voice.h"
+}
+#endif
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call_priv.h"
 #endif
@@ -331,6 +337,10 @@ struct turn_t {
     /* TTS */
     int tts_msg;             /* message being fetched (or shown, speaker off), or -1 */
     bool silent;             /* speaker off: tts_msg is paced by silence, not fetched */
+#if MSW_REPLY_VOICE
+    bool local;              /* museStopWatch: tts_msg is spoken by the local voice */
+    uint32_t says0;          /* museStopWatch: the local voice's say count at the turn's start */
+#endif
     uint8_t *mp3;            /* MP3_BUF */
     size_t mp3_len;
     bool mp3_ended;
@@ -1368,6 +1378,15 @@ static void turn_finish(void)
         s_option_sending = false;
     }
     turn_reset_streams();
+#if MSW_REPLY_VOICE
+    if (s_turn.local && s_turn.tts_msg >= 0) {
+        const muse_reply_voice_t *v = muse_reply_voice();
+        if (v) {
+            v->cancel();   /* cut off mid-message */
+        }
+    }
+    s_turn.local = false;
+#endif
     s_turn.phase = P_IDLE;
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
@@ -1449,6 +1468,11 @@ static bool turn_start(uint32_t gen, bool text
     s_turn.ui_text = ui_text;
 #endif
     s_turn.tts_msg = -1;
+#if MSW_REPLY_VOICE
+    if (const muse_reply_voice_t *v = muse_reply_voice()) {
+        s_turn.says0 = v->says();
+    }
+#endif
     memset(s_marks, 0, sizeof(s_marks));
     s_reply_shown[0] = '\0';
     s_turn.start_us = now_us();
@@ -2668,6 +2692,25 @@ static void start_tts(void)
          * and finishes the message once it's drained.
          */
         m.pcm_start = s_turn.pcm_out;
+#if MSW_REPLY_VOICE
+        /* museStopWatch: speak it with the local voice (sanoTTS / voice.play). */
+        if (const muse_reply_voice_t *v = muse_reply_voice(); v && !s_turn.text) {
+            bool said = v->says() != s_turn.says0;
+            const char *text = s_turn.texts ? s_turn.texts + i * TEXT_MAX : m.tail;
+            if (said ? v->say_live() : v->start(text)) {
+                m.pcm_frames = 0;
+                m.tts = TTS_ACTIVE;
+                s_turn.tts_msg = i;
+                s_turn.silent = false;
+                s_turn.local = true;
+                mark(M_TTS);
+                ESP_LOGI(TAG, "speaking message %s (%u chars)%s", m.id, (unsigned)m.len,
+                         said ? ": Muse's say in its place" : "");
+                show_reply_start(m);
+                return;
+            }
+        }
+#endif
         /* Paced to the text kept: a reply longer than CAPTION_TEXT shows what
          * was kept at reading pace, not stretched over the whole reply's time
          * (the Watcher keeps the rest for review). */
@@ -2769,6 +2812,29 @@ static void decode(void)
         pace_silently();
         return;
     }
+#if MSW_REPLY_VOICE
+    if (s_turn.local) {
+        const muse_reply_voice_t *v = muse_reply_voice();
+        msg_t &m = s_turn.msgs[s_turn.tts_msg];
+        int n = v ? 0 : -1;
+        while (v && xStreamBufferSpacesAvailable(s_out) >= 256 * sizeof(int16_t) &&
+               (n = v->read(s_pcm16, 256)) > 0) {
+            if (s_turn.gen == s_gen.load()) {
+                mark(M_AUDIO);
+                xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
+            }
+            s_turn.pcm_out += n;
+        }
+        if (n < 0) {
+            m.pcm_end = s_turn.pcm_out;
+            m.pcm_frames = s_turn.pcm_out - m.pcm_start;
+            m.tts = TTS_FINISHED;
+            s_turn.tts_msg = -1;
+            s_turn.local = false;
+        }
+        return;
+    }
+#endif
     /*
      * minimp3 only takes a frame once it can see the next one's header. Given
      * less, it resets and says to skip all of it, which drops speech and clicks.
