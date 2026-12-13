@@ -63,6 +63,8 @@
 #include "muse_vol_show.h"
 #include "muse_voice.h"
 #include "muse_wakeword_glue.h"
+#include "msw_text.h"   /* museStopWatch */
+#include "msw_time.h"   /* museStopWatch */
 #include "muse_wifi.h"
 #include "network_proxy.h"
 #if CONFIG_MUSE_APP_VIEW
@@ -237,6 +239,12 @@ static bool s_proxy_saving;
 static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearance_status;
 #endif
 static lv_obj_t *s_home, *s_wifi, *s_hatch, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
+/* museStopWatch: QR, side chat, and saved Wi-Fi page hooks. */
+static void msw_forget_page(lv_obj_t *p);
+static void msw_drop_all(lv_obj_t *keep);
+static bool msw_go_back(void);
+static void msw_tick_qr(void);
+static bool msw_saved_gesture(void);
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
 #endif
@@ -422,10 +430,11 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, 
 {
     char shown[SHOWN_MAX];
     lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, lang_font(font), 0);
+    font = msw_font_cjk(lang_font(font));   /* museStopWatch: Japanese and SSIDs */
+    lv_obj_set_style_text_font(l, font, 0);
     muse_theme_set_style_text_color(l, lv_color_hex(color), 0);
     text = T(text);
-    lv_label_set_text(l, muse_lang_showable(text) ? text : muse_text_showable(text, shown, sizeof(shown)));
+    lv_label_set_text(l, muse_lang_showable(text) ? text : msw_text_showable(font, text, shown, sizeof(shown)));
     return l;
 }
 
@@ -434,7 +443,7 @@ static void set_text(lv_obj_t *l, const char *text)
     char shown[SHOWN_MAX];
     text = T(text);
     if (!muse_lang_showable(text)) {
-        text = muse_text_showable(text, shown, sizeof(shown));
+        text = msw_text_showable(lv_obj_get_style_text_font(l, 0), text, shown, sizeof(shown));
     }
     if (strcmp(lv_label_get_text(l), text) != 0) {
         lv_label_set_text(l, text);
@@ -458,6 +467,9 @@ static void on_gesture(lv_event_t *e)
     /* Dragging a slider right isn't a "back" swipe. */
     lv_obj_t *pressed = lv_indev_get_active_obj();
     if (pressed && lv_obj_check_type(pressed, &lv_slider_class)) {
+        return;
+    }
+    if (msw_saved_gesture()) {   /* museStopWatch: saved network / side chat swipe */
         return;
     }
     if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) {
@@ -941,6 +953,7 @@ static void forget_controls(lv_obj_t *p);
 
 static void drop(lv_obj_t *p)
 {
+    msw_forget_page(p);   /* museStopWatch: before pointers are cleared */
     forget_controls(p);   /* the bench's named controls never point into a freed page */
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
@@ -984,6 +997,7 @@ static void drop_all_but(lv_obj_t *keep)
             drop(*pages[i]);
         }
     }
+    msw_drop_all(keep);   /* museStopWatch: free QR / side chat sub-pages */
 }
 
 static void show(lv_obj_t *p)
@@ -1033,6 +1047,8 @@ static void go_back(void)
 {
     if (s_current == s_text) {
         close_text();
+    } else if (msw_go_back()) {
+        return;
     } else if (s_current == s_proxy) {
         lv_obj_t *prev = s_proxy;
         network_proxy_wipe(&s_proxy_edit, sizeof(s_proxy_edit));
@@ -1223,7 +1239,7 @@ static void build_text_page(lv_obj_t *tile)
     s_text_ta = lv_textarea_create(s_text);
     lv_textarea_set_one_line(s_text_ta, true);
     lv_obj_set_size(s_text_ta, text_field_w(), h);
-    lv_obj_set_style_text_font(s_text_ta, display_font, 0);
+    lv_obj_set_style_text_font(s_text_ta, msw_font_cjk(display_font), 0);   /* museStopWatch: Japanese hints */
     lv_obj_set_style_pad_ver(s_text_ta, pad > 0 ? pad : 0, 0);
     lv_obj_set_style_pad_hor(s_text_ta, 14, 0);
     muse_theme_set_style_bg_color(s_text_ta, lv_color_hex(COLOR_CARD), 0);
@@ -1235,7 +1251,7 @@ static void build_text_page(lv_obj_t *tile)
         /* Large panels keep a steady cursor. */
         lv_obj_set_style_anim_duration(s_text_ta, 0, LV_PART_CURSOR | LV_STATE_FOCUSED);
     }
-    lv_obj_set_style_text_font(s_text_ta, settings_font(&lv_font_montserrat_16), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_text_font(s_text_ta, msw_font_cjk(settings_font(&lv_font_montserrat_16)), LV_PART_TEXTAREA_PLACEHOLDER);
     muse_theme_set_style_text_color(s_text_ta, lv_color_hex(COLOR_DIM), LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_add_state(s_text_ta, LV_STATE_FOCUSED);
     if (muse_board->epaper) {
@@ -1473,6 +1489,9 @@ static void tick_proxy(void) {
     }
 }
 
+#include "msw_side_ui.inc"      /* museStopWatch: side chats, confirm dialog */
+#include "msw_wifi_saved.inc"   /* museStopWatch */
+
 static void rebuild_saved_list(void)
 {
     muse_wifi_saved_t saved[MUSE_WIFI_SAVED_MAX];
@@ -1484,12 +1503,13 @@ static void rebuild_saved_list(void)
     s_saved_n = n;
     s_forget_armed = -1;
     s_shown_scan_gen = UINT32_MAX;   /* re-mark the saved ones in the scan list */
+    msw_saved_reset();
     lv_obj_clean(s_wifi_saved);
     if (n) {
         note(s_wifi_saved, "Saved networks");
     }
     for (int i = 0; i < n; i++) {
-        row(s_wifi_saved, LV_SYMBOL_WIFI, saved[i].ssid, &s_saved_vals[i], on_wifi_saved, (void *)(intptr_t)i);
+        msw_saved_row(s_wifi_saved, i, saved[i].ssid);   /* museStopWatch: tap joins, swipe/hold forgets */
         row(s_wifi_saved, NULL, "Configure Proxy", NULL, on_wifi_proxy, (void *)(intptr_t)i);
     }
 }
@@ -1720,6 +1740,7 @@ static void build_hatch_page(lv_obj_t *tile)
     row(list, NULL, "Device token", &s_hatch_token, on_hatch_token, NULL);
     row(list, NULL, "SDK token", &s_hatch_sdk_token, on_hatch_sdk_token, NULL);
     button(list, "Test connection", COLOR_ACCENT, on_hatch_test, NULL);
+    row(list, LV_SYMBOL_LIST, "Side chat", &s_hatch_side, on_nav, (void *)&MSW_SIDE);   /* museStopWatch */
     note(list, "Pair with the Muse app to use your account; a device token here overrides it, and a long one is easier to send over Bluetooth. The VM ID picks one of your VMs. The SDK token is from gadgets.muse.ai; one set here replaces the firmware's. It shows as its length and the start of its SHA-256, never any of it. Reset pairing is on the Bluetooth page.");
 }
 
@@ -1779,6 +1800,7 @@ static void tick_hatch(void)
         s_sdk_token_bad_us = 0;
         set_text(s_hatch_sdk_token, sdk ? buf : "Not set");
     }
+    msw_tick_hatch_side();   /* museStopWatch */
 }
 
 /* ---------- Bluetooth ---------- */
@@ -1939,6 +1961,24 @@ static void text_size_row(lv_obj_t *list)
     set_text(s_text_val, TEXT_SIZE_NAMES[muse_settings_text_size()]);
 }
 
+/* museStopWatch: sanoTTS-jp reading voice level (components/muse_diy_stopwatch/sanotts). */
+extern int msw_tts_level(void) __attribute__((weak));
+extern void msw_tts_set_level(int percent) __attribute__((weak));
+extern const char *msw_tts_say(const char *text) __attribute__((weak));
+extern void msw_tts_stop(void) __attribute__((weak));
+static lv_obj_t *s_tts_sl, *s_tts_val;
+
+static void on_tts_level(lv_event_t *e)
+{
+    int v = lv_slider_get_value(s_tts_sl) * 10;
+    set_val(s_tts_val, "%d%%", v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
+        msw_tts_set_level(v);
+        if (msw_tts_stop) msw_tts_stop();
+        if (msw_tts_say) msw_tts_say("この大きさで読みます。");
+    }
+}
+
 static void build_sound_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
@@ -1975,6 +2015,13 @@ static void build_sound_page(lv_obj_t *tile)
         lv_obj_set_flag(s_spk_mute, LV_OBJ_FLAG_HIDDEN,
                         !muse_vol_muted(muse_settings_speaker_on(), muse_settings_volume()));
         s_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(), &s_vol_val, on_volume);
+        if (msw_tts_level && msw_tts_set_level) {
+            /* museStopWatch: 50-300 % in steps of 10 */
+            s_tts_sl = slider(list, "Voice level", 5, 30, msw_tts_level() / 10, &s_tts_val, on_tts_level);
+            set_val(s_tts_val, "%d%%", msw_tts_level() / 10 * 10);
+            note(list, "読み上げの声の大きさ。外で聞こえにくいときに上げます。大きくすると、割れないように"
+                       "大きいところを抑えるので、音が少し平たくなります。");
+        }
     }
     s_gain_sl = slider(list, "Mic gain", 0, MUSE_MIC_GAIN_MAX / 3, muse_settings_mic_gain() / 3, &s_gain_val, on_gain);
 
@@ -3506,10 +3553,23 @@ static void on_apps_sw(lv_event_t *e)
  * Power off, Developer. Sound is left out with no speaker and no mic
  * (screen_only(): the brightness is on Display); with CONFIG_MUSE_APP_VIEW,
  * Run apps and Apps follow Muse. */
+#include "msw_settings_qr.inc"   /* museStopWatch */
+
+static void msw_drop_all(lv_obj_t *keep)
+{
+    lv_obj_t **const pages[] = { &s_qr, &s_qr_show, &s_side };
+    for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+        if (*pages[i] && *pages[i] != keep) {
+            drop(*pages[i]);
+        }
+    }
+}
+
 static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_home = page(tile, "Settings", false, &list);
+    row(list, LV_SYMBOL_IMAGE, "QR", NULL, on_nav, (void *)&MSW_QR);   /* museStopWatch */
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     row(list, LV_SYMBOL_EYE_OPEN, "Weather", &s_home_weather, on_nav, (void *)&WEATHER);
     row(list, LV_SYMBOL_POWER, "WeatherXM", &s_home_weatherxm, on_nav, (void *)&WEATHERXM);
@@ -3700,6 +3760,9 @@ void muse_settings_ui_build(lv_obj_t *tile)
         s_text_scale = muse_board->height;
     }
     s_tile = tile;
+    msw_web_autostart();   /* museStopWatch: Web settings server */
+    msw_side_init();       /* museStopWatch: restore last selected side chat */
+    msw_time_init();       /* museStopWatch: JST / SNTP time */
     build_home(tile);
     show(s_home);
 }
@@ -3842,6 +3905,9 @@ void muse_settings_ui_tick(bool visible)
         tick_weatherxm();
     }
 #endif
+    else {
+        msw_tick_qr();   /* museStopWatch: QR and Side chat pages */
+    }
 }
 
 void muse_settings_ui_open(const char *name)

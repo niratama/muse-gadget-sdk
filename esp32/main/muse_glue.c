@@ -104,6 +104,7 @@ static const char *TAG = "link.muse";
 #define KEEP_RELOAD     BIT3    // Link may have changed the saved networks
 #define KEEP_PROXY      BIT5    // persist a per-network proxy on the keeper
 #define KEEP_FORGET     BIT4    // forget the networks marked in s_saved
+#define KEEP_CHOOSE     BIT6    // museStopWatch: join s_choose with its saved password
 
 #define CONNECT_TIMEOUT_MS 20000
 #define RETRY_MIN_US (5LL * 1000 * 1000)
@@ -403,6 +404,39 @@ static void op_wifi_forget(const char *ssid) {
     if (found) keeper_kick(KEEP_FORGET);
 }
 
+// museStopWatch: a saved network tapped in the list; keeper loads its password from NVS.
+static char s_choose[MUSE_SSID_MAX + 1];
+
+static void op_wifi_choose(const char *ssid) {
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(s_choose, ssid, sizeof(s_choose));
+    portEXIT_CRITICAL(&s_lock);
+    keeper_kick(KEEP_CHOOSE);
+}
+
+static void choose_saved(void) {
+    char ssid[MUSE_SSID_MAX + 1];
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(ssid, s_choose, sizeof(s_choose));
+    s_choose[0] = '\0';
+    portEXIT_CRITICAL(&s_lock);
+    if (!ssid[0]) return;
+    wifi_known_list_t *list = malloc(sizeof(*list));
+    if (!list) return;
+    int n = wifi_known_load(list);
+    bool found = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list->nets[i].ssid, ssid) == 0) {
+            op_wifi_set(list->nets[i].ssid, list->nets[i].password);
+            found = true;
+            break;
+        }
+    }
+    wifi_known_wipe(list);
+    free(list);
+    ESP_LOGI(TAG, "%s a saved network%s", found ? "switching to" : "couldn't find", found ? "" : " to switch to");
+}
+
 #if !CONFIG_MUSE_GADGET_BLE_STANDALONE   // the Wi-Fi scan (BLE-only builds refuse it: op_wifi_scan)
 // Whether ssid is a saved network. Call with s_lock held.
 static bool saved_locked(const char *ssid) {
@@ -571,6 +605,7 @@ static const muse_link_ops_t s_ops = {
     .ble_quiet = ble_server_set_quiet,
     .wifi_saved = op_wifi_saved,
     .wifi_forget = op_wifi_forget,
+    .wifi_choose = op_wifi_choose,   // museStopWatch
     .wifi_proxy_get = op_wifi_proxy_get,
     .wifi_proxy_set = op_wifi_proxy_set,
 #if CONFIG_MUSE_SESSION_IMAGE
@@ -724,6 +759,9 @@ static void keeper_task(void *arg) {
     stack_monitor_t stack = STACK_MONITOR_INIT;
 
     for (;;) {
+        if (pending & KEEP_CHOOSE) {
+            choose_saved();   // sets it as chosen and kicks KEEP_SAVE
+        }
         if ((pending & (KEEP_SAVE | KEEP_FORGET)) && !save_saved(pending, &next_try)) {
             retry = pending & (KEEP_SAVE | KEEP_FORGET);
         } else if (pending & (KEEP_SAVE | KEEP_FORGET)) {

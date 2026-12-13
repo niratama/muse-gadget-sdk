@@ -187,7 +187,7 @@ enum cmd_type_t : uint8_t {
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     CMD_UI_TEXT,
 #endif
-    CMD_TEXT_CANCEL, CMD_WAKE, CMD_INCOMING, CMD_OPTION,
+    CMD_TEXT_CANCEL, CMD_WAKE, CMD_INCOMING, CMD_OPTION, CMD_SESSION,
 #if CONFIG_MUSE_PHOTO_NOTES
     CMD_PHOTO,
 #endif
@@ -229,6 +229,7 @@ struct conn_t {
 };
 
 static conn_t s_conn;
+static bool s_sub_wait;   /* museStopWatch: see open_subscription() */
 static bool s_connected;
 static muse_hatch_vm_t s_vm;       /* cached per-VM credentials */
 static bool s_vm_direct;           /* s_vm.vm_token is the device token itself */
@@ -1054,6 +1055,7 @@ static void disconnect(const char *why)
         shrink_line(&s);   /* not held while disconnected */
     }
     s_connected = false;
+    s_sub_wait = false;
     muse_state_set_presence(MUSE_PRESENCE_UNKNOWN, nullptr);   /* not known again until the next subscribe */
 #if CONFIG_MUSE_REALTIME_VOICE
     muse_voice_call_disconnected();
@@ -1131,10 +1133,27 @@ static bool resolve_vm(char *err, size_t err_cap)
     return false;
 }
 
+/* museStopWatch: side chat session_id (UUID, or empty for main chat). */
+static portMUX_TYPE s_msw_lock = portMUX_INITIALIZER_UNLOCKED;
+static char s_msw_session[37];
+
+static void msw_session(char out[37])
+{
+    portENTER_CRITICAL(&s_msw_lock);
+    strlcpy(out, s_msw_session, 37);
+    portEXIT_CRITICAL(&s_msw_lock);
+}
+
 static bool open_subscription(void)
 {
+    s_sub_wait = false;
     s_last_seq = s_last_row_seq = 0;
-    s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", "{}",
+    char id[37], body[64] = "{}";   /* museStopWatch: side chat events */
+    msw_session(id);
+    if (id[0]) {
+        snprintf(body, sizeof(body), "{\"session_id\":\"%s\"}", id);
+    }
+    s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", body,
                                 true);
     return s_conn.sub_id != 0;
 }
@@ -1619,10 +1638,20 @@ static bool send_note_part(bool last)
  */
 static bool open_note(void)
 {
-    char head[MUSE_NOTE_HEAD_MAX];   /* names the node (muse_chat_priv.h) */
-    size_t head_len = muse_note_head(head, sizeof(head), muse_chat_node_id());
+    char head[MUSE_NOTE_HEAD_MAX + 64];   /* names the node + optional side chat session_id */
+    size_t head_len = muse_note_head(head, MUSE_NOTE_HEAD_MAX, muse_chat_node_id());
     if (!head_len) {
         return false;
+    }
+    char sid[37];
+    msw_session(sid);
+    if (sid[0] && head[0] == '{') {
+        char with_sid[MUSE_NOTE_HEAD_MAX + 64];
+        int n = snprintf(with_sid, sizeof(with_sid), "{\"session_id\":\"%s\",%s", sid, head + 1);
+        if (n > 0 && (size_t)n < sizeof(with_sid)) {
+            memcpy(head, with_sid, (size_t)n + 1);
+            head_len = (size_t)n;
+        }
     }
     s_turn.chat_id = open_stream(K_CHAT, "POST", "/chat/stream", "application/json", nullptr, nullptr, false);
     if (!s_turn.chat_id) {
@@ -1772,6 +1801,11 @@ static void send_chat(const char *text, const char *modality, bool spoken, cJSON
     }
     if (spoken) {
         cJSON_AddStringToObject(body, "device", MUSE_CHAT_SPOKEN_DEVICE);
+    }
+    char sid[37];
+    msw_session(sid);
+    if (sid[0]) {
+        cJSON_AddStringToObject(body, "session_id", sid);   /* museStopWatch: side chat */
     }
     char *json = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
@@ -3035,9 +3069,19 @@ static void stream_data(stream_t *s, ConstByteSpan data)
 static bool stream_end(stream_t *s, bool ok)
 {
     switch (s->kind) {
-    case K_SUB:
+    case K_SUB: {
+        char id[37];
+        msw_session(id);
+        if (s->status == 404 && id[0]) {   /* museStopWatch: new side chat not created yet */
+            ESP_LOGI(TAG, "side chat %.8s is new: subscribing after its first message", id);
+            close_stream(s);
+            s_conn.sub_id = 0;
+            s_sub_wait = true;
+            return true;
+        }
         ESP_LOGW(TAG, "subscription ended");
         return false;
+    }
     case K_DICT:
         close_stream(s);
         on_dictation_end(ok);
@@ -3048,6 +3092,9 @@ static bool stream_end(stream_t *s, bool ok)
         }
         close_stream(s);
         s_turn.chat_id = 0;
+        if (ok && s_sub_wait && !open_subscription()) {   /* museStopWatch: side chat now exists */
+            return false;
+        }
         if (!ok) {
 #if CONFIG_MUSE_RESEND_NOTES
             s_turn.note_status = s->status;
@@ -3354,6 +3401,14 @@ static void handle(const cmd_t &cmd)
         }
         incoming_play(cmd.gen);
         break;
+    case CMD_SESSION:   /* museStopWatch: side chat changed; VM stays cached */
+        if (s_turn.phase != P_IDLE) {
+            turn_fail("SETTINGS CHANGED");
+        }
+        disconnect("side chat changed");
+        s_auto_next_us = 0;
+        s_auto_backoff_us = AUTO_RETRY_MIN_US;
+        break;
     case CMD_OPTION: {
         if (!s_option_send) s_option_send = static_cast<muse_options_t *>(psram_alloc(sizeof(*s_option_send)));
         if (!s_option_save) s_option_save = static_cast<muse_options_t *>(psram_alloc(sizeof(*s_option_save)));
@@ -3614,6 +3669,28 @@ extern "C" void muse_hatch_chat_connect(void)
 extern "C" void muse_hatch_chat_forget(void)
 {
     post(CMD_FORGET, 0);
+}
+
+/* museStopWatch: set side chat UUID, or empty for main chat. */
+extern "C" bool muse_hatch_set_session_id(const char *id)
+{
+    if (!id) {
+        return false;
+    }
+    size_t len = strlen(id);
+    if (len && len != 36) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_msw_lock);
+    bool changed = strcmp(s_msw_session, id) != 0;
+    if (changed) {
+        strlcpy(s_msw_session, id, sizeof(s_msw_session));
+    }
+    portEXIT_CRITICAL(&s_msw_lock);
+    if (changed) {
+        post(CMD_SESSION, 0);
+    }
+    return true;
 }
 
 extern "C" bool muse_hatch_ready(void)

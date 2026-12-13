@@ -510,6 +510,16 @@ void muse_wifi_forget(const char *ssid)
     }
 }
 
+/* museStopWatch */
+bool muse_wifi_choose(const char *ssid)
+{
+    if (!s_ops || !s_ops->wifi_choose || !ssid || !ssid[0]) {
+        return false;
+    }
+    s_ops->wifi_choose(ssid);
+    return true;
+}
+
 int muse_link_wifi_proxy_get(const char *ssid, network_proxy_config_t *out)
 {
     return s_ops && s_ops->wifi_proxy_get ? s_ops->wifi_proxy_get(ssid, out) : -1;
