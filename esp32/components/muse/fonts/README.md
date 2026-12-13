@@ -82,6 +82,18 @@ Noto Sans SC is by Adobe and Google (https://github.com/notofonts/noto-cjk),
 licensed under the SIL Open Font License, version 1.1. This file is a
 conversion of an unaltered subset of the font.
 
+`muse_font_cjk_noto_jp_16_part.c` and `muse_font_cjk_noto_jp_16.bin`
+(museStopWatch) are the Japanese alternative, built in instead with
+`CONFIG_MUSE_CJK_FONT_NOTO_JP`: Noto Sans JP Medium at 16 px, 4 bpp, for CJK
+punctuation, kana, fullwidth forms and every character of JIS X 0208 (6355
+kanji), 7064 glyphs, with glyph bitmaps mapped from the `msw_font` partition.
+`tools/muse/gen_cjk_noto_jp_font.sh` and `split_cjk_noto_jp_font.py` regenerate
+them.
+
+Noto Sans JP is by Adobe and Google (https://github.com/notofonts/noto-cjk),
+licensed under the SIL Open Font License, version 1.1. These files are
+conversions of an unaltered subset of the font.
+
 `muse_font_emoji_16.c` is the caption font's colour emoji, built in only with
 `CONFIG_MUSE_EMOJI`: 190 of the emoji most common in chat replies, as 16x16
 RGB565A8 images, the height of unscii-16 and two of its cells wide, about

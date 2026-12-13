@@ -127,7 +127,11 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "muse_chat_link.c")   # text replies over Link's session
     endif()
     list(APPEND srcs "muse_chat_text.c")
-    if(CONFIG_MUSE_CJK_FONT_NOTO)
+    if(CONFIG_MUSE_CJK_FONT_NOTO_JP)
+        # museStopWatch: the glyph bitmaps live in the msw_font partition
+        # (tools/muse/split_cjk_noto_jp_font.py makes _part.c and the .bin).
+        list(APPEND srcs "fonts/muse_font_cjk_noto_jp_16_part.c" "fonts/muse_font_part.c")
+    elseif(CONFIG_MUSE_CJK_FONT_NOTO)
         list(APPEND srcs "fonts/muse_font_cjk_noto_16.c")   # captions' CJK fallback
     elseif(CONFIG_MUSE_CJK_FONT)
         list(APPEND srcs "fonts/muse_font_cjk_16.c")
@@ -492,4 +496,9 @@ elseif(CONFIG_MUSE_ENABLED)
             target_compile_options(${_muse_adapter_lib} PRIVATE -Wno-error=cpp)
         endif()
     endif()
+endif()
+
+# museStopWatch: flash the Japanese font's bitmaps with the app (idf.py flash).
+if(CONFIG_MUSE_CJK_FONT_NOTO_JP AND COMMAND esptool_py_flash_to_partition)
+    esptool_py_flash_to_partition(flash "msw_font" "${CMAKE_CURRENT_LIST_DIR}/fonts/muse_font_cjk_noto_jp_16.bin")
 endif()
