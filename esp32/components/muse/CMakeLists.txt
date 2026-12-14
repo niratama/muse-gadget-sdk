@@ -182,21 +182,9 @@ if(CONFIG_MUSE_ENABLED)
     if(CONFIG_LV_USE_PROFILER)
         list(APPEND srcs "lvprof/muse_lv_profiler.c")   # LVGL's profiler hooks, for mg.perf
     endif()
-    # Your own character (tools/muse/AVATAR_RECIPE.md) stands in for the default
-    # avatar when avatar/muse_pixel.c exists here; this avatar/ is gitignored. The
-    # default is in avatar/ at the top of the project.
-    file(GLOB custom_avatar CONFIGURE_DEPENDS "${COMPONENT_DIR}/avatar/muse_pixel.c")
-    if(custom_avatar)
-        message(STATUS "Custom avatar: components/muse/avatar/muse_pixel.c")
-        list(APPEND srcs "avatar/muse_pixel.c")
-    else()
-        list(APPEND srcs "../../avatar/muse_pixel.c")
-        if(NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
-            # Its rings' angle slots (1 KB of internal RAM) only with BLE gadget audio: the same pixels without.
-            set_source_files_properties("../../avatar/muse_pixel.c" PROPERTIES COMPILE_DEFINITIONS
-                                        "MUSE_PIXEL_RING_CACHE=0")
-        endif()
-    endif()
+    # museStopWatch: include the official default avatar alongside any local
+    # custom avatars in components/muse/avatar/*.c (gitignored) for runtime switching.
+    include("${COMPONENT_DIR}/msw_avatars.cmake")
     if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
         # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
         list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")
@@ -423,8 +411,9 @@ list(APPEND muse_priv_requires ui)
 idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "."
+    PRIV_INCLUDE_DIRS "${CMAKE_CURRENT_BINARY_DIR}"
     EMBED_FILES ${embed}
-    LDFRAGMENTS "linker.lf"   # CONFIG_MUSE_STATIC_BUFFERS_IN_PSRAM
+    LDFRAGMENTS "linker.lf" ${msw_avatar_ldfragments}   # CONFIG_MUSE_STATIC_BUFFERS_IN_PSRAM
     WHOLE_ARCHIVE   # muse_lv_mem.c provides symbols only LVGL references
     REQUIRES esp_driver_gpio esp_driver_i2c
     PRIV_REQUIRES ${muse_priv_requires}

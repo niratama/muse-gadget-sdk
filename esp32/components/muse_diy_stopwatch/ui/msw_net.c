@@ -26,6 +26,7 @@
 #include "muse_link.h"
 #include "muse_state.h"
 #include "muse_wifi.h"
+#include "msw_avatar.h"
 #include "msw_side.h"
 
 static const char *TAG = "msw_net";
@@ -481,6 +482,15 @@ static esp_err_t on_status(httpd_req_t *req)
         put_str(buf, cap, &o, sc.id);
         put(buf, cap, &o, "}");
     }
+    put(buf, cap, &o, "]},\"avatar\":{\"cur\":%d,\"list\":[", msw_avatar_current());
+    int nav = msw_avatar_count();
+    for (int i = 0; i < nav; i++) {
+        put(buf, cap, &o, "%s{\"id\":", i ? "," : "");
+        put_str(buf, cap, &o, msw_avatar_id(i));
+        put(buf, cap, &o, ",\"name\":");
+        put_str(buf, cap, &o, msw_avatar_name(i));
+        put(buf, cap, &o, "}");
+    }
     put(buf, cap, &o, "]}}");
 
     httpd_resp_set_type(req, "application/json");
@@ -526,6 +536,8 @@ static void run_line(char *line)
         if (i >= 0) {
             msw_side_delete(i);
         }
+    } else if (!strncmp(line, "avatar.select=", 14)) {
+        msw_avatar_select_id(line + 14);
     } else if (!strcmp(line, "ap.off")) {
         msw_ap_stop();
     } else if (!strncmp(line, "sdk_token=", 10)) {

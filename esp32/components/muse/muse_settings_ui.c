@@ -200,7 +200,7 @@ static void scale_geometry(void)
     title_fb = *type->title;
     label_fb = *type->label;
     value_fb = *type->value;
-    title_fb.fallback = label_fb.fallback = value_fb.fallback = sym;
+    title_fb.fallback = label_fb.fallback = value_fb.fallback = msw_font_cjk(sym);   /* museStopWatch: CJK in Settings rows */
     s_font_title = &title_fb;
     s_font_label = &label_fb;
     s_font_value = &value_fb;
@@ -3557,7 +3557,7 @@ static void on_apps_sw(lv_event_t *e)
 
 static void msw_drop_all(lv_obj_t *keep)
 {
-    lv_obj_t **const pages[] = { &s_qr, &s_qr_show, &s_side };
+    lv_obj_t **const pages[] = { &s_qr, &s_qr_show, &s_side, &s_msw_avatar };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (*pages[i] && *pages[i] != keep) {
             drop(*pages[i]);
@@ -3596,6 +3596,10 @@ static void build_home(lv_obj_t *tile)
 #if CONFIG_MUSE_AVATAR_SYNC
     row(list, LV_SYMBOL_IMAGE, "Avatar", &s_home_avatar, on_nav, (void *)&AVATAR);
 #endif
+    s_home_msw_avatar = NULL;
+    if (msw_avatar_count() > 1) {
+        row(list, LV_SYMBOL_IMAGE, "Avatar", &s_home_msw_avatar, on_nav, (void *)&MSW_AVATAR);   /* museStopWatch */
+    }
     s_home_pass = NULL;
     if (muse_passcode_supported()) {
         /* After Display, On / Off. */
@@ -3645,6 +3649,7 @@ static void tick_home(void)
 #if CONFIG_MUSE_AVATAR_SYNC
     set_text(s_home_avatar, muse_avatar_source() == MUSE_AVATAR_PERSONAL ? "My Muse" : "Built-in");
 #endif
+    msw_tick_home_avatar();   /* museStopWatch */
     sync_dev_row();
     muse_wifi_status_t w;
     muse_wifi_status(&w);

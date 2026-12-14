@@ -20,23 +20,39 @@ LV_FONT_DECLARE(muse_font_cjk_16)
 #define CJK_FONT (&muse_font_cjk_16)
 #endif
 
-#define CACHE_MAX 8
+#define CACHE_MAX 16
+
+#ifdef CJK_FONT
+static bool has_cjk(const lv_font_t *font)
+{
+    for (const lv_font_t *f = font; f; f = f->fallback) {
+        if (f == CJK_FONT) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 const lv_font_t *msw_font_cjk(const lv_font_t *font)
 {
 #ifdef CJK_FONT
     static const lv_font_t *base[CACHE_MAX];
     static lv_font_t copy[CACHE_MAX];
-    if (!font || font->fallback) {
-        return font;   /* already has one (Vietnamese menus, or one of ours) */
+    if (!font || has_cjk(font)) {
+        return font;
     }
     for (int i = 0; i < CACHE_MAX; i++) {
         if (base[i] == font) {
             return &copy[i];
         }
+    }
+    /* Chain CJK at the tail of any existing fallback (e.g. panel-type -> symbols). */
+    const lv_font_t *fb = font->fallback ? msw_font_cjk(font->fallback) : CJK_FONT;
+    for (int i = 0; i < CACHE_MAX; i++) {
         if (!base[i]) {
             copy[i] = *font;
-            copy[i].fallback = CJK_FONT;
+            copy[i].fallback = fb;
             base[i] = font;
             return &copy[i];
         }

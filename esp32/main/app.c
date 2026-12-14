@@ -4669,10 +4669,12 @@ static cJSON *on_ws_command(
         return voice_configure_command(params);
     }
 #endif
-    /* museStopWatch: stopwatch.doc / side.* / voice.play / sound.play. */
+    /* museStopWatch: stopwatch.doc / side.* / avatar.* / voice.play / sound.play. */
     {
         extern cJSON *msw_doc_command(const char *command, const cJSON *params) __attribute__((weak));
-        if (msw_doc_command && (strcmp(command, "stopwatch.doc") == 0 || strncmp(command, "side.", 5) == 0)) {
+        if (msw_doc_command && (strcmp(command, "stopwatch.doc") == 0 ||
+                                strncmp(command, "side.", 5) == 0 ||
+                                strncmp(command, "avatar.", 7) == 0)) {
             cJSON *r = msw_doc_command(command, params);
             if (r) return r;
         }

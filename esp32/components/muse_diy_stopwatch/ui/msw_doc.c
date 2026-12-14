@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "msw_avatar.h"
 #include "msw_side.h"
 
 extern const char guide_start[] asm("_binary_stopwatch_guide_md_start");
@@ -99,6 +100,43 @@ static cJSON *side_add(const cJSON *params)
     return r;
 }
 
+static cJSON *avatar_list(void)
+{
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", true);
+    cJSON *payload = cJSON_AddObjectToObject(r, "payload");
+    int cur = msw_avatar_current();
+    cJSON_AddStringToObject(payload, "current", msw_avatar_id(cur));
+    cJSON *list = cJSON_AddArrayToObject(payload, "avatars");
+    int n = msw_avatar_count();
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", msw_avatar_id(i));
+        cJSON_AddStringToObject(o, "name", msw_avatar_name(i));
+        cJSON_AddBoolToObject(o, "current", i == cur);
+        cJSON_AddItemToArray(list, o);
+    }
+    return r;
+}
+
+static cJSON *avatar_select(const cJSON *params)
+{
+    const cJSON *id = params ? cJSON_GetObjectItemCaseSensitive(params, "id") : NULL;
+    if (!cJSON_IsString(id) || !id->valuestring[0]) {
+        return fail("missing_param", "id が必要です");
+    }
+    int idx = msw_avatar_find(id->valuestring);
+    if (idx < 0 || !msw_avatar_select(idx)) {
+        return fail("not_found", "そのアバターは本体に入っていません（avatar.list で確認できます）");
+    }
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", true);
+    cJSON *payload = cJSON_AddObjectToObject(r, "payload");
+    cJSON_AddStringToObject(payload, "id", msw_avatar_id(idx));
+    cJSON_AddStringToObject(payload, "name", msw_avatar_name(idx));
+    return r;
+}
+
 /* NULL: not one of these commands. */
 cJSON *msw_doc_command(const char *command, const cJSON *params)
 {
@@ -107,6 +145,12 @@ cJSON *msw_doc_command(const char *command, const cJSON *params)
     }
     if (!strcmp(command, "side.list")) {
         return side_list();
+    }
+    if (!strcmp(command, "avatar.list")) {
+        return avatar_list();
+    }
+    if (!strcmp(command, "avatar.select")) {
+        return avatar_select(params);
     }
     if (strcmp(command, "stopwatch.doc")) {
         return NULL;

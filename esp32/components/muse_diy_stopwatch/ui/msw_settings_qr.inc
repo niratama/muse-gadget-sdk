@@ -235,11 +235,14 @@ static void msw_build_qr_page(lv_obj_t *tile)
 
 static const page_t MSW_QR = { &s_qr, msw_build_qr_page, NULL };
 
+#include "msw_avatar_ui.inc"
+
 static void msw_tick_qr(void)
 {
     if (msw_tick_side()) {
         return;
     }
+    msw_tick_avatar();
     if (s_current == s_qr_show && s_qr_show) {
         msw_qr_fill();
         return;
@@ -265,6 +268,7 @@ static void msw_tick_qr(void)
 static void msw_forget_page(lv_obj_t *p)
 {
     msw_side_forget(p);
+    msw_forget_avatar(p);
     if (p == s_wifi) {
         msw_saved_reset();
     }

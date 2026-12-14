@@ -91,6 +91,7 @@ extern "C" {
 
 // museStopWatch: the whole-device guide version (components/muse_diy_stopwatch/ui/msw_doc.c).
 extern "C" const char *msw_doc_version(void) __attribute__((weak));
+extern "C" int msw_avatar_count(void) __attribute__((weak));
 #include "noise_device_key_time.h"
 
 #include <xplat/noise/core/ClientSession.h>
@@ -2227,6 +2228,17 @@ static char *build_register_json(void) {
                     "Museストップウォッチにあるサイドチャットの一覧（id、name）と、今話している先"
                     "（current: その id。メインの会話なら \"main\"）。",
                     nullptr, nullptr);
+        if (msw_avatar_count && msw_avatar_count() > 1) {
+            add_command(commands, "avatar.list",
+                        "Museストップウォッチに入っているアバターの一覧（id、name）と、今表示中のアバター（current）。",
+                        nullptr, nullptr);
+            cJSON *av_req = cJSON_CreateObject();
+            cJSON_AddItemToObject(av_req, "id", string_param(
+                "切り替えるアバターの id または name（avatar.list で取得。公式アバターは \"muse\"）。"));
+            add_command(commands, "avatar.select",
+                        "Museストップウォッチの画面アバターを切り替えて保存する。即座に画面に反映される。",
+                        av_req, nullptr);
+        }
     }
 #if CONFIG_HOMEHUB_DISPLAY_COMMANDS
     {
