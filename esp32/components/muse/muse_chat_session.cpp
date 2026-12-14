@@ -200,6 +200,8 @@ struct cmd_t {
 #if CONFIG_MUSE_PHOTO_NOTES
     size_t len = 0;          /* CMD_PHOTO: the base64's length */
 #endif
+    muse_hatch_text_sink_t sink = nullptr;   /* museStopWatch: optional reply sink for CMD_TEXT */
+    void *sink_arg = nullptr;
 };
 
 struct ev_t {
@@ -307,6 +309,8 @@ struct turn_t {
     uint32_t review;         /* this turn's identity for reply review (typed turns all have gen 0) */
 #endif
     bool text;               /* typed at the console: the reply goes there, unspoken */
+    muse_hatch_text_sink_t sink;   /* museStopWatch: optional in-process reply sink */
+    void *sink_arg;
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     bool ui_text;            /* also drive on-screen THINKING/SPEAKING captions */
     int64_t pace_us;
@@ -1389,8 +1393,23 @@ static void turn_reset_streams(void)
     }
 }
 
+static void sink_emit(const char *type, const char *text, bool finish)
+{
+    muse_hatch_text_sink_t cb = s_turn.sink;
+    void *arg = s_turn.sink_arg;
+    if (!cb) {
+        return;
+    }
+    if (finish) {
+        s_turn.sink = nullptr;
+        s_turn.sink_arg = nullptr;
+    }
+    cb(type, text, arg);
+}
+
 static void turn_finish(void)
 {
+    sink_emit("error", "CANCELLED", true);
     if (s_option_sending) {
         muse_options_result(s_option_send->generation, MUSE_OPTIONS_UNCERTAIN, false,
                             "Check the Muse app before answering again.");
@@ -1427,6 +1446,7 @@ static void turn_fail(const char *why)
     ESP_LOGW(TAG, "turn failed: %s", why);
     if (s_turn.text) {
         muse_hatch_console("error", why, nullptr);
+        sink_emit("error", why, true);
     }
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     if (s_turn.ui_text) {
@@ -1445,6 +1465,7 @@ static void turn_done(bool complete)
     if (s_turn.text) {
         muse_hatch_console("done", nullptr, "\"messages\":%d,\"complete\":%s", s_turn.nmsgs,
                            complete ? "true" : "false");
+        sink_emit("done", complete ? "" : "INCOMPLETE", true);
     }
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     if (s_turn.ui_text) {
@@ -1874,11 +1895,16 @@ static void text_begin(const char *text, bool ui_text = false)
     }
 }
 #else
-static void text_begin(const char *text)
+static void text_begin(const char *text, muse_hatch_text_sink_t sink = nullptr, void *sink_arg = nullptr)
 {
     if (!turn_start(0, true)) {
+        if (sink) {
+            sink("error", "NOT CONNECTED", sink_arg);
+        }
         return;
     }
+    s_turn.sink = sink;
+    s_turn.sink_arg = sink_arg;
     ESP_LOGI(TAG, "typed turn: %u bytes", (unsigned)strlen(text));
     send_chat(text, "text", false);
     if (s_turn.phase == P_WAIT_REPLY) {
@@ -2197,6 +2223,7 @@ static void message_done(int i, const char *final_text)
         if (final_text && final_text[0] && strlen(final_text) != n) {
             n = strlen(final_text);
             muse_hatch_console("final", final_text, "\"msg\":%d", i);
+            sink_emit("final", final_text, false);
         }
 #if CONFIG_MUSE_BOARD_WXM_WG1200
         if (s_turn.ui_text && m.len && m.tts == TTS_NONE) {
@@ -2205,6 +2232,7 @@ static void message_done(int i, const char *final_text)
         }
 #endif
         muse_hatch_console("message_done", nullptr, "\"msg\":%d,\"bytes\":%u", i, (unsigned)n);
+        sink_emit("message_done", final_text, false);
         ESP_LOGI(TAG, "message %s done (%u chars)", m.id, (unsigned)n);
         return;
     }
@@ -2601,6 +2629,7 @@ static void on_message(const char *event, cJSON *payload, cJSON *line)
             append_text(m, text);
             m.console_bytes += strlen(text);
             muse_hatch_console("text", text, "\"msg\":%d", i);
+            sink_emit("text", text, false);
 #if CONFIG_MUSE_BOARD_WXM_WG1200
             if (s_turn.ui_text) {
                 show_ui_reply_page();
@@ -3366,11 +3395,14 @@ static void handle(const cmd_t &cmd)
 #endif
         if (s_turn.phase != P_IDLE && !s_turn.text) {
             muse_hatch_console("error", "BUSY WITH A VOICE TURN", nullptr);
+            if (cmd.sink) {
+                cmd.sink("error", "BUSY WITH A VOICE TURN", cmd.sink_arg);
+            }
         } else {
 #if CONFIG_MUSE_BOARD_WXM_WG1200
             text_begin(cmd.text, cmd.type == CMD_UI_TEXT);
 #else
-            text_begin(cmd.text);
+            text_begin(cmd.text, cmd.sink, cmd.sink_arg);
 #endif
         }
         free(cmd.text);
@@ -3795,6 +3827,25 @@ extern "C" void muse_session_call_wake(void)
     post(CMD_WAKE, 0);
 }
 #endif
+
+extern "C" bool muse_hatch_text_turn_to(char *text, muse_hatch_text_sink_t sink, void *arg)
+{
+    if (!text) {
+        return false;
+    }
+    cmd_t cmd{ CMD_TEXT, 0, text };
+    cmd.sink = sink;
+    cmd.sink_arg = arg;
+    if (!s_cmds || !muse_hatch_configured()) {
+        free(text);
+        return false;
+    }
+    if (xQueueSend(s_cmds, &cmd, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        free(text);
+        return false;
+    }
+    return true;
+}
 
 extern "C" void muse_hatch_text_turn(char *text)
 {

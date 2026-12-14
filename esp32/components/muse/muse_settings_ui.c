@@ -1740,7 +1740,7 @@ static void build_hatch_page(lv_obj_t *tile)
     row(list, NULL, "Device token", &s_hatch_token, on_hatch_token, NULL);
     row(list, NULL, "SDK token", &s_hatch_sdk_token, on_hatch_sdk_token, NULL);
     button(list, "Test connection", COLOR_ACCENT, on_hatch_test, NULL);
-    row(list, LV_SYMBOL_LIST, "Side chat", &s_hatch_side, on_nav, (void *)&MSW_SIDE);   /* museStopWatch */
+    row(list, LV_SYMBOL_LIST, "Side chat", &s_hatch_side, msw_on_side_from_hatch, (void *)&MSW_SIDE);   /* museStopWatch */
     note(list, "Pair with the Muse app to use your account; a device token here overrides it, and a long one is easier to send over Bluetooth. The VM ID picks one of your VMs. The SDK token is from gadgets.muse.ai; one set here replaces the firmware's. It shows as its length and the start of its SHA-256, never any of it. Reset pairing is on the Bluetooth page.");
 }
 
@@ -3570,6 +3570,7 @@ static void build_home(lv_obj_t *tile)
     lv_obj_t *list;
     s_home = page(tile, "Settings", false, &list);
     row(list, LV_SYMBOL_IMAGE, "QR", NULL, on_nav, (void *)&MSW_QR);   /* museStopWatch */
+    row(list, LV_SYMBOL_LIST, "Side chat", &s_home_side, msw_on_side_from_home, (void *)&MSW_SIDE);   /* museStopWatch */
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     row(list, LV_SYMBOL_EYE_OPEN, "Weather", &s_home_weather, on_nav, (void *)&WEATHER);
     row(list, LV_SYMBOL_POWER, "WeatherXM", &s_home_weatherxm, on_nav, (void *)&WEATHERXM);
@@ -3650,6 +3651,7 @@ static void tick_home(void)
     set_text(s_home_avatar, muse_avatar_source() == MUSE_AVATAR_PERSONAL ? "My Muse" : "Built-in");
 #endif
     msw_tick_home_avatar();   /* museStopWatch */
+    msw_tick_home_side();     /* museStopWatch */
     sync_dev_row();
     muse_wifi_status_t w;
     muse_wifi_status(&w);

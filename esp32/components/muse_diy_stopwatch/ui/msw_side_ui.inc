@@ -10,6 +10,7 @@
  *
  * Back goes to the Muse page. The list lives in msw_side.c.
  */
+#include "esp_attr.h"
 #include "msw_side.h"
 
 static void build_hatch_page(lv_obj_t *tile);
@@ -84,13 +85,14 @@ static lv_obj_t *msw_x_button(lv_obj_t *card, lv_event_cb_t cb, void *user)
 
 /* ---------- Side chat page ---------- */
 
-static lv_obj_t *s_side, *s_side_rows, *s_side_main_val, *s_side_new_btn, *s_side_state;
+static lv_obj_t *s_side, *s_side_rows, *s_side_main_val, *s_side_sync_btn, *s_side_sync_lbl, *s_side_new_btn, *s_side_state;
 static lv_obj_t *s_side_cards[MSW_SIDE_MAX], *s_side_vals[MSW_SIDE_MAX], *s_side_x[MSW_SIDE_MAX];
-static msw_side_t s_side_shown[MSW_SIDE_MAX];   /* as listed */
+static EXT_RAM_BSS_ATTR msw_side_t s_side_shown[MSW_SIDE_MAX];   /* as listed */
 static int s_side_n = -1;                        /* -1 before the first fill */
 static int s_side_shown_x = -1;
 static char s_side_ask_id[MSW_SIDE_ID_LEN + 1];
-static lv_obj_t *s_hatch_side;                   /* its row on the Muse page */
+static lv_obj_t *s_hatch_side, *s_home_side;     /* rows on the Muse and Settings home pages */
+static bool s_side_from_home;                    /* true when opened from Settings home */
 
 static void msw_side_show_x(int i)
 {
@@ -128,7 +130,7 @@ static void msw_side_on_x(lv_event_t *e)
         return;
     }
     strlcpy(s_side_ask_id, s_side_shown[i].id, sizeof(s_side_ask_id));
-    char text[96];
+    char text[160];
     snprintf(text, sizeof(text), "「%s」を一覧から削除しますか？\nMuse 側の会話は残ります。", s_side_shown[i].name);
     msw_dialog(text, "削除", msw_side_ask_yes, msw_side_ask_no);
 }
@@ -176,6 +178,15 @@ static void msw_side_on_id_done(const char *text)
                                        : "";
 }
 
+static void msw_side_on_sync(lv_event_t *e)
+{
+    (void)e;
+    msw_side_show_x(-1);
+    s_side_said = "";
+    msw_side_sync_start();
+    msw_tick_side();
+}
+
 static void msw_side_on_new(lv_event_t *e)
 {
     (void)e;
@@ -186,24 +197,34 @@ static void msw_side_on_new(lv_event_t *e)
 
 static void msw_side_rebuild(void)
 {
-    msw_side_t now[MSW_SIDE_MAX];
-    int n = 0;
-    for (int c = msw_side_count(); n < c && n < MSW_SIDE_MAX && msw_side_get(n, &now[n]); n++) {
+    int c = msw_side_count();
+    if (c > MSW_SIDE_MAX) {
+        c = MSW_SIDE_MAX;
     }
-    if (n == s_side_n && !memcmp(now, s_side_shown, n * sizeof(now[0]))) {
+    bool same = (c == s_side_n);
+    for (int i = 0; same && i < c; i++) {
+        msw_side_t item;
+        if (!msw_side_get(i, &item) || memcmp(&item, &s_side_shown[i], sizeof(item)) != 0) {
+            same = false;
+        }
+    }
+    if (same) {
         return;
     }
-    memcpy(s_side_shown, now, n * sizeof(now[0]));
+    int n = 0;
+    for (; n < c && msw_side_get(n, &s_side_shown[n]); n++) {
+    }
     s_side_n = n;
     s_side_shown_x = -1;
     lv_obj_clean(s_side_rows);
     for (int i = 0; i < n; i++) {
-        lv_obj_t *c = row(s_side_rows, LV_SYMBOL_LIST, now[i].name, &s_side_vals[i], msw_side_on_row, (void *)(intptr_t)i);
-        lv_obj_remove_event_cb(c, msw_side_on_row);   /* row() set it for CLICKED */
-        lv_obj_add_event_cb(c, msw_side_on_row, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_add_event_cb(c, msw_side_on_row, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
-        s_side_cards[i] = c;
-        s_side_x[i] = msw_x_button(c, msw_side_on_x, (void *)(intptr_t)i);
+        lv_obj_t *card_row = row(s_side_rows, LV_SYMBOL_LIST, s_side_shown[i].name, &s_side_vals[i],
+                                 msw_side_on_row, (void *)(intptr_t)i);
+        lv_obj_remove_event_cb(card_row, msw_side_on_row);   /* row() set it for CLICKED */
+        lv_obj_add_event_cb(card_row, msw_side_on_row, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(card_row, msw_side_on_row, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
+        s_side_cards[i] = card_row;
+        s_side_x[i] = msw_x_button(card_row, msw_side_on_x, (void *)(intptr_t)i);
     }
 }
 
@@ -215,18 +236,29 @@ static void msw_build_side_page(lv_obj_t *tile)
     s_side_shown_x = -1;
     row(list, LV_SYMBOL_HOME, "Main chat", &s_side_main_val, msw_side_on_main, NULL);
     s_side_rows = column(list);
-    s_side_new_btn = button(list, LV_SYMBOL_PLUS "  Add side chat", COLOR_ACCENT, msw_side_on_new, NULL);
+    s_side_sync_btn = button(list, LV_SYMBOL_REFRESH "  Refresh list", COLOR_ACCENT, msw_side_on_sync, NULL);
+    s_side_sync_lbl = lv_obj_get_child(s_side_sync_btn, 0);
+    s_side_new_btn = button(list, LV_SYMBOL_PLUS "  Add side chat", COLOR_TEXT, msw_side_on_new, NULL);
     s_side_state = note(list, "");
     note(list, "サイドチャットは、メインとは別の会話です。選んだ会話に話しかけ、返事もその会話から来ます。"
+               "Refresh list を押すと Muse からサイドチャット一覧を自動取得して更新します（32 件まで）。"
                "Add side chat で ID を空欄のまま決定すると新しく作り、最初に話しかけたときに Muse 側で始まります。"
-               "今ある会話に参加するには、そのサイドチャットで Muse に「このチャットの ID を教えて」と聞くと教えてくれます。"
-               "その ID を入れてください（Web 設定からも入れられます）。"
-               "エージェント実行の ID ではなく、チャットの ID です。"
-               "一覧はこの本体だけが覚えています（8 件まで）。"
                "左にスワイプか長押しで一覧から削除できます。Muse 側の会話は消えません。");
 }
 
 static const page_t MSW_SIDE = { &s_side, msw_build_side_page, NULL };
+
+static void msw_on_side_from_home(lv_event_t *e)
+{
+    s_side_from_home = true;
+    on_nav(e);
+}
+
+static void msw_on_side_from_hatch(lv_event_t *e)
+{
+    s_side_from_home = false;
+    on_nav(e);
+}
 
 /* True when the Side chat page is on screen (and was filled in). */
 static bool msw_tick_side(void)
@@ -245,19 +277,49 @@ static bool msw_tick_side(void)
         set_text(s_side_vals[i], on ? LV_SYMBOL_OK : shown);
         lv_obj_set_style_text_color(s_side_vals[i], lv_color_hex(on ? COLOR_ACCENT : COLOR_DIM), 0);
     }
+    msw_side_sync_t sync;
+    msw_side_sync_status(&sync);
+    bool syncing = sync.state == MSW_SIDE_SYNC_BUSY;
+    if (s_side_sync_btn) {
+        lv_obj_set_state(s_side_sync_btn, LV_STATE_DISABLED, syncing);
+    }
+    if (s_side_sync_lbl) {
+        set_text(s_side_sync_lbl, syncing ? LV_SYMBOL_REFRESH "  Refreshing..." : LV_SYMBOL_REFRESH "  Refresh list");
+    }
     bool full = s_side_n >= MSW_SIDE_MAX;
     lv_obj_set_flag(s_side_new_btn, LV_OBJ_FLAG_HIDDEN, full);
-    set_text(s_side_state, s_side_said[0] ? s_side_said : full ? "8 件までです。使わないものを削除してください。" : "");
-    lv_obj_set_style_text_color(s_side_state, lv_color_hex(s_side_said[0] ? COLOR_WARN : COLOR_DIM), 0);
+    const char *msg = s_side_said[0]      ? s_side_said
+                      : sync.message[0]   ? sync.message
+                      : full              ? "32 件までです。使わないものを削除してください。"
+                                          : "";
+    uint32_t col = s_side_said[0] || sync.state == MSW_SIDE_SYNC_ERROR ? COLOR_WARN
+                   : sync.state == MSW_SIDE_SYNC_OK                    ? COLOR_OK
+                   : syncing                                           ? COLOR_ACCENT
+                                                                       : COLOR_DIM;
+    set_text(s_side_state, msg);
+    lv_obj_set_style_text_color(s_side_state, lv_color_hex(col), 0);
     return true;
 }
 
-/* The value of the Side chat row on the Muse page. */
-static void msw_tick_hatch_side(void)
+/* The value of the Side chat rows on the Settings home and Muse pages. */
+static void msw_tick_side_label(lv_obj_t *lbl)
 {
+    if (!lbl) {
+        return;
+    }
     msw_side_t sc;
     int cur = msw_side_current();
-    set_text(s_hatch_side, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : "Main");
+    set_text(lbl, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : "Main");
+}
+
+static void msw_tick_hatch_side(void)
+{
+    msw_tick_side_label(s_hatch_side);
+}
+
+static void msw_tick_home_side(void)
+{
+    msw_tick_side_label(s_home_side);
 }
 
 /* Swipes on the page: true if one was taken. */
@@ -287,11 +349,14 @@ static bool msw_side_gesture(void)
     return false;
 }
 
-/* Back from Side chat goes to the Muse page and drops this one. */
+/* Back from Side chat goes back to Settings home (if opened there) or Muse page. */
 static bool msw_side_back(void)
 {
     if (s_current != s_side || !s_side) {
         return false;
+    }
+    if (s_side_from_home) {
+        return false;   /* let go_back() return to Settings home */
     }
     if (!s_hatch) {
         build_hatch_page(s_tile);
@@ -308,11 +373,13 @@ static void msw_side_forget(lv_obj_t *p)
 {
     if (p == s_side) {
         s_side = NULL;
+        s_side_sync_btn = NULL;
+        s_side_sync_lbl = NULL;
         s_side_n = -1;
         s_side_shown_x = -1;
         memset(s_side_cards, 0, sizeof(s_side_cards));
         msw_dialog_close();
-        if (s_hatch && s_hatch != s_current) {
+        if (!s_side_from_home && s_hatch && s_hatch != s_current) {
             drop(s_hatch);
         }
     }

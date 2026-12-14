@@ -1,28 +1,54 @@
 /*
- * museStopWatch: side chats (msw_side.h). Called from the LVGL task and the
- * Web server; NVS namespace "msw", keys side_list (blob), side_cur, side_seq.
+ * museStopWatch: side chats (msw_side.h). Called from the LVGL task, the Web
+ * server, and the Hatch session task; NVS namespace "msw", keys side_list
+ * (blob), side_cur, side_seq.
  */
 #include "msw_side.h"
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
 
+#include "muse_chat.h"
+
 static const char *TAG = "msw_side";
 
 #define NS "msw"
+#define SYNC_BUF_MAX (16 * 1024)
+
+/* Legacy v1 entry layout (MSW_SIDE_NAME_MAX was 23, total 61 bytes; coprime
+ * with sizeof(msw_side_t) == 85 so old blobs of 1..8 items are unambiguous). */
+typedef struct {
+    char id[MSW_SIDE_ID_LEN + 1];
+    char name[24];
+} msw_side_v1_t;
+
+static const char SYNC_PROMPT[] =
+    "サイドチャットのID一覧をJSON形式 "
+    "[{\"name\":\"サイドチャット名\",\"id\":\"サイドチャットID\"},...] "
+    "で出力して。説明文なしでJSONだけ返して";
 
 static SemaphoreHandle_t s_lock;
-static msw_side_t s_list[MSW_SIDE_MAX];
+static EXT_RAM_BSS_ATTR msw_side_t s_list[MSW_SIDE_MAX];
 static int s_n;
 static int s_cur = -1;
 static uint16_t s_seq;
 static bool s_loaded;
+
+static msw_side_sync_t s_sync;
+static char *s_sync_buf;
+static size_t s_sync_len;
+static size_t s_sync_msg_start;
 
 static void lock(void)
 {
@@ -47,9 +73,26 @@ static void load_locked(void)
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
         return;
     }
-    size_t len = sizeof(s_list);
-    if (nvs_get_blob(h, "side_list", s_list, &len) == ESP_OK && len % sizeof(msw_side_t) == 0) {
-        s_n = (int)(len / sizeof(msw_side_t));
+    size_t len = 0;
+    if (nvs_get_blob(h, "side_list", NULL, &len) == ESP_OK && len > 0) {
+        if (len <= sizeof(s_list) && len % sizeof(msw_side_t) == 0) {
+            if (nvs_get_blob(h, "side_list", s_list, &len) == ESP_OK) {
+                s_n = (int)(len / sizeof(msw_side_t));
+            }
+        } else if (len <= 8 * sizeof(msw_side_v1_t) && len % sizeof(msw_side_v1_t) == 0) {
+            msw_side_v1_t old[8];
+            if (nvs_get_blob(h, "side_list", old, &len) == ESP_OK) {
+                int n = (int)(len / sizeof(msw_side_v1_t));
+                for (int i = 0; i < n; i++) {
+                    old[i].id[MSW_SIDE_ID_LEN] = '\0';
+                    old[i].name[sizeof(old[i].name) - 1] = '\0';
+                    strlcpy(s_list[i].id, old[i].id, sizeof(s_list[i].id));
+                    strlcpy(s_list[i].name, old[i].name, sizeof(s_list[i].name));
+                }
+                s_n = n;
+                ESP_LOGI(TAG, "migrated %d legacy side chats", s_n);
+            }
+        }
     }
     int8_t cur = -1;
     if (nvs_get_i8(h, "side_cur", &cur) == ESP_OK && cur >= 0 && cur < s_n) {
@@ -178,14 +221,14 @@ static void make_uuid(char out[MSW_SIDE_ID_LEN + 1])
              b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
 }
 
-/* A UUID in any case, with spaces around it, to lowercase: false if it isn't one. */
+/* A UUID in any case, with whitespace around it, to lowercase: false if it isn't one. */
 static bool clean_id(const char *in, char out[MSW_SIDE_ID_LEN + 1])
 {
-    while (*in == ' ') {
+    while (*in == ' ' || *in == '\t' || *in == '\r' || *in == '\n') {
         in++;
     }
     size_t n = 0;
-    for (; in[n] && in[n] != ' '; n++) {
+    for (; in[n] && in[n] != ' ' && in[n] != '\t' && in[n] != '\r' && in[n] != '\n'; n++) {
         if (n >= MSW_SIDE_ID_LEN) {
             return false;
         }
@@ -200,7 +243,7 @@ static bool clean_id(const char *in, char out[MSW_SIDE_ID_LEN + 1])
         out[n] = c;
     }
     for (const char *t = in + n; *t; t++) {
-        if (*t != ' ') {
+        if (*t != ' ' && *t != '\t' && *t != '\r' && *t != '\n') {
             return false;
         }
     }
@@ -248,17 +291,36 @@ int msw_side_add(const char *id)
     return i;
 }
 
-/* Copies name, cut to fit on a UTF-8 character boundary. */
+/* Copies trimmed single-line name, cut to fit on a UTF-8 character boundary. */
 static void copy_name(char out[MSW_SIDE_NAME_MAX + 1], const char *name)
 {
-    size_t n = strnlen(name, MSW_SIDE_NAME_MAX + 1);
-    if (n > MSW_SIDE_NAME_MAX) {
-        n = MSW_SIDE_NAME_MAX;
-        while (n > 0 && ((unsigned char)name[n] & 0xC0) == 0x80) {
-            n--;   /* name[n] continues a character: cut before that character */
+    while (*name && (unsigned char)*name <= ' ') {
+        name++;
+    }
+    char clean[MSW_SIDE_NAME_MAX + 16];
+    size_t c = 0;
+    for (const unsigned char *p = (const unsigned char *)name; *p && c + 1 < sizeof(clean); p++) {
+        if (*p < 0x20 || *p == 0x7F) {
+            if (c > 0 && clean[c - 1] != ' ') {
+                clean[c++] = ' ';
+            }
+        } else {
+            clean[c++] = (char)*p;
         }
     }
-    memcpy(out, name, n);
+    while (c > 0 && (unsigned char)clean[c - 1] <= ' ') {
+        c--;
+    }
+    clean[c] = '\0';
+
+    size_t n = c;
+    if (n > MSW_SIDE_NAME_MAX) {
+        n = MSW_SIDE_NAME_MAX;
+        while (n > 0 && ((unsigned char)clean[n] & 0xC0) == 0x80) {
+            n--;   /* clean[n] continues a character: cut before that character */
+        }
+    }
+    memcpy(out, clean, n);
     out[n] = '\0';
 }
 
@@ -336,4 +398,369 @@ bool msw_side_delete(int i)
     }
     unlock();
     return ok;
+}
+
+/* ---------- JSON list sync from Muse ---------- */
+
+/* Finds the ']' balancing the '[' at text[start], respecting JSON strings, or -1. */
+static int balanced_array_end(const char *text, size_t len, size_t start)
+{
+    int depth = 0;
+    bool in_str = false;
+    bool esc = false;
+    for (size_t i = start; i < len; i++) {
+        char c = text[i];
+        if (in_str) {
+            if (esc) {
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') {
+                in_str = false;
+            }
+        } else if (c == '"') {
+            in_str = true;
+        } else if (c == '[' || c == '{') {
+            depth++;
+        } else if (c == ']' || c == '}') {
+            depth--;
+            if (depth == 0) {
+                return c == ']' ? (int)i : -1;
+            }
+            if (depth < 0) {
+                return -1;
+            }
+        }
+    }
+    return -1;
+}
+
+/* Extracts valid {name, id} entries from a parsed cJSON array.
+ * Returns number of entries (>= 0), or -1 if arr is not an array. */
+static int extract_entries(const cJSON *arr, msw_side_t *out, int cap)
+{
+    if (!cJSON_IsArray(arr)) {
+        return -1;
+    }
+    int n = 0;
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, arr) {
+        if (!cJSON_IsObject(item)) {
+            continue;
+        }
+        const cJSON *id_j = cJSON_GetObjectItemCaseSensitive(item, "id");
+        if (!cJSON_IsString(id_j)) {
+            id_j = cJSON_GetObjectItemCaseSensitive(item, "session_id");
+        }
+        if (!cJSON_IsString(id_j) || !id_j->valuestring) {
+            continue;
+        }
+        char id[MSW_SIDE_ID_LEN + 1];
+        if (!clean_id(id_j->valuestring, id)) {
+            continue;
+        }
+        bool dup = false;
+        for (int k = 0; k < n; k++) {
+            if (!strcmp(out[k].id, id)) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        const cJSON *name_j = cJSON_GetObjectItemCaseSensitive(item, "name");
+        if (!cJSON_IsString(name_j)) {
+            name_j = cJSON_GetObjectItemCaseSensitive(item, "title");
+        }
+        memcpy(out[n].id, id, sizeof(id));
+        out[n].name[0] = '\0';
+        if (cJSON_IsString(name_j) && name_j->valuestring) {
+            copy_name(out[n].name, name_j->valuestring);
+        }
+        if (!out[n].name[0]) {
+            snprintf(out[n].name, sizeof(out[n].name), "%.8s", id);
+        }
+        n++;
+        if (n >= cap) {
+            break;
+        }
+    }
+    return n;
+}
+
+/* Scans reply text for the first JSON array containing valid side-chat entries
+ * (accepting an empty JSON array [] only if no non-empty array parses).
+ * Returns entry count (>= 0) on parse success, or -1 if no valid array found. */
+static int parse_sync_reply(const char *text, size_t len, msw_side_t *out, int cap)
+{
+    bool saw_empty = false;
+    for (size_t from = 0; from < len; from++) {
+        if (text[from] != '[') {
+            continue;
+        }
+        int end = balanced_array_end(text, len, from);
+        if (end <= (int)from) {
+            continue;
+        }
+        cJSON *root = cJSON_ParseWithLength(text + from, (size_t)end - from + 1);
+        if (!root) {
+            continue;
+        }
+        int n = extract_entries(root, out, cap);
+        int raw_size = cJSON_IsArray(root) ? cJSON_GetArraySize(root) : -1;
+        cJSON_Delete(root);
+        if (n > 0) {
+            return n;
+        }
+        if (raw_size == 0) {
+            saw_empty = true;
+        }
+    }
+    return saw_empty ? 0 : -1;
+}
+
+static void sync_set_locked(msw_side_sync_state_t st, int count, const char *msg)
+{
+    s_sync.state = st;
+    s_sync.count = count;
+    s_sync.seq++;
+    strlcpy(s_sync.message, msg ? msg : "", sizeof(s_sync.message));
+}
+
+static bool replace_list_locked(const msw_side_t *items, int n)
+{
+    int old_n = s_n;
+    int old_cur = s_cur;
+    msw_side_t *old_list = NULL;
+    if (old_n > 0) {
+        old_list = heap_caps_malloc(old_n * sizeof(msw_side_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!old_list) {
+            old_list = malloc(old_n * sizeof(msw_side_t));
+        }
+        if (!old_list) {
+            return false;
+        }
+        memcpy(old_list, s_list, old_n * sizeof(msw_side_t));
+    }
+    bool had_cur = old_cur >= 0 && old_cur < old_n;
+    msw_side_t cur_entry = had_cur ? old_list[old_cur] : (msw_side_t){0};
+
+    int out_n = n < MSW_SIDE_MAX ? n : MSW_SIDE_MAX;
+    if (out_n > 0) {
+        memcpy(s_list, items, out_n * sizeof(msw_side_t));
+    }
+    int new_cur = -1;
+    if (had_cur) {
+        for (int i = 0; i < out_n; i++) {
+            if (!strcmp(s_list[i].id, cur_entry.id)) {
+                new_cur = i;
+                break;
+            }
+        }
+        /* Keep the currently active local side chat if Muse hasn't listed it yet. */
+        if (new_cur < 0 && out_n < MSW_SIDE_MAX) {
+            s_list[out_n] = cur_entry;
+            new_cur = out_n++;
+        }
+    }
+    s_n = out_n;
+    s_cur = new_cur;
+    if (save_locked()) {
+        free(old_list);
+        apply_locked();
+        return true;
+    }
+    if (old_n > 0) {
+        memcpy(s_list, old_list, old_n * sizeof(msw_side_t));
+    }
+    free(old_list);
+    s_n = old_n;
+    s_cur = old_cur;
+    return false;
+}
+
+static void sync_append_locked(const char *text)
+{
+    if (!s_sync_buf || !text || !text[0]) {
+        return;
+    }
+    size_t add = strlen(text);
+    size_t room = SYNC_BUF_MAX - 1 - s_sync_len;
+    if (add > room) {
+        add = room;
+    }
+    if (add > 0) {
+        memcpy(s_sync_buf + s_sync_len, text, add);
+        s_sync_len += add;
+        s_sync_buf[s_sync_len] = '\0';
+    }
+}
+
+static void on_sync_reply(const char *type, const char *text, void *arg)
+{
+    (void)arg;
+    lock();
+    if (s_sync.state != MSW_SIDE_SYNC_BUSY) {
+        unlock();
+        return;
+    }
+    if (!strcmp(type, "text")) {
+        sync_append_locked(text);
+        unlock();
+        return;
+    }
+    if (!strcmp(type, "final")) {
+        if (s_sync_buf && text && text[0]) {
+            s_sync_len = s_sync_msg_start;
+            s_sync_buf[s_sync_len] = '\0';
+            sync_append_locked(text);
+        }
+        unlock();
+        return;
+    }
+    if (!strcmp(type, "message_done")) {
+        if (s_sync_buf) {
+            if (text && text[0] && s_sync_len == s_sync_msg_start) {
+                sync_append_locked(text);
+            }
+            sync_append_locked("\n");
+            s_sync_msg_start = s_sync_len;
+        }
+        unlock();
+        return;
+    }
+    if (!strcmp(type, "done")) {
+        char *buf = s_sync_buf;
+        size_t len = s_sync_len;
+        s_sync_buf = NULL;
+        s_sync_len = s_sync_msg_start = 0;
+        if (!buf || len == 0) {
+            sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, "Muse から返答がありませんでした。");
+            free(buf);
+            unlock();
+            return;
+        }
+        msw_side_t *parsed = heap_caps_calloc(MSW_SIDE_MAX, sizeof(msw_side_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!parsed) {
+            parsed = calloc(MSW_SIDE_MAX, sizeof(msw_side_t));
+        }
+        int n = parsed ? parse_sync_reply(buf, len, parsed, MSW_SIDE_MAX) : -1;
+        free(buf);
+        if (n < 0) {
+            free(parsed);
+            sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, "一覧の JSON を読み取れませんでした。");
+            ESP_LOGW(TAG, "side-chat sync reply had no valid JSON array");
+            unlock();
+            return;
+        }
+        load_locked();
+        bool saved = replace_list_locked(parsed, n);
+        free(parsed);
+        if (!saved) {
+            sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, "一覧を保存できませんでした。");
+        } else if (n == 0) {
+            sync_set_locked(MSW_SIDE_SYNC_OK, 0, "サイドチャットはありませんでした（0 件）。");
+            ESP_LOGI(TAG, "side-chat sync: 0 entries");
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof(msg), "一覧を更新しました（%d 件）。", n);
+            sync_set_locked(MSW_SIDE_SYNC_OK, n, msg);
+            ESP_LOGI(TAG, "side-chat sync: imported %d entries", n);
+        }
+        unlock();
+        return;
+    }
+    /* error */
+    free(s_sync_buf);
+    s_sync_buf = NULL;
+    s_sync_len = s_sync_msg_start = 0;
+    const char *msg = "一覧の取得に失敗しました。";
+    if (text && strstr(text, "VOICE")) {
+        msg = "会話中です。終わってからもう一度押してください。";
+    } else if (text && strstr(text, "NOT CONNECTED")) {
+        msg = "Muse に接続されていません。";
+    } else if (text && (strstr(text, "CANCELLED") || strstr(text, "INTERRUPTED"))) {
+        msg = "一覧の取得を中断しました。";
+    }
+    sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, msg);
+    ESP_LOGW(TAG, "side-chat sync failed: %s", text ? text : "?");
+    unlock();
+}
+
+bool msw_side_sync_start(void)
+{
+    lock();
+    load_locked();
+    if (s_sync.state == MSW_SIDE_SYNC_BUSY) {
+        unlock();
+        return false;
+    }
+    char *prompt = strdup(SYNC_PROMPT);
+    char *buf = heap_caps_malloc(SYNC_BUF_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = malloc(SYNC_BUF_MAX);
+    }
+    if (!prompt || !buf) {
+        free(prompt);
+        free(buf);
+        sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, "メモリ不足で取得できませんでした。");
+        unlock();
+        return false;
+    }
+    buf[0] = '\0';
+    free(s_sync_buf);
+    s_sync_buf = buf;
+    s_sync_len = 0;
+    s_sync_msg_start = 0;
+    sync_set_locked(MSW_SIDE_SYNC_BUSY, 0, "Muse から一覧を取得中…");
+    unlock();
+
+    if (!muse_hatch_text_turn_to(prompt, on_sync_reply, NULL)) {
+        lock();
+        free(s_sync_buf);
+        s_sync_buf = NULL;
+        s_sync_len = s_sync_msg_start = 0;
+        sync_set_locked(MSW_SIDE_SYNC_ERROR, 0, "Muse に接続されていません。");
+        unlock();
+        return false;
+    }
+    ESP_LOGI(TAG, "requested side-chat list from Muse");
+    return true;
+}
+
+void msw_side_sync_status(msw_side_sync_t *out)
+{
+    if (!out) {
+        return;
+    }
+    lock();
+    *out = s_sync;
+    unlock();
+}
+
+bool msw_side_console(const char *line)
+{
+    if (!strcmp(line, "side")) {
+        int cur = msw_side_current();
+        int n = msw_side_count();
+        msw_side_sync_t st;
+        msw_side_sync_status(&st);
+        printf("@side {\"cur\":%d,\"count\":%d,\"max\":%d,\"sync\":%d,\"list\":[",
+               cur, n, MSW_SIDE_MAX, (int)st.state);
+        for (int i = 0; i < n; i++) {
+            msw_side_t sc;
+            if (msw_side_get(i, &sc)) {
+                printf("%s{\"name\":\"%s\",\"id\":\"%s\"}", i ? "," : "", sc.name, sc.id);
+            }
+        }
+        printf("]}\n");
+        return true;
+    }
+    if (!strcmp(line, "side.sync")) {
+        bool ok = msw_side_sync_start();
+        printf("@side.sync %s\n", ok ? "started" : "refused");
+        return true;
+    }
+    return false;
 }

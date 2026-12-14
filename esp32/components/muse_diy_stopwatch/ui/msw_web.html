@@ -90,10 +90,11 @@ li small{display:block;color:var(--dim);font-size:.75rem;word-break:break-all}
 
 <section>
   <h2>サイドチャット</h2>
-  <div class="dim">おすすめは、サイドチャットで Muse にお願いして設定してもらう方法です。
-    サイドチャットは、メインとは別の会話です。選んだ会話に本体から話しかけ、返事もその会話から来ます。
-    新しく作った会話は、最初に話しかけたときに Muse 側で始まります。
-    一覧は本体だけが覚えています（<span id="side-max">8</span> 件まで）。削除しても Muse 側の会話は消えません。</div>
+  <div class="dim">サイドチャットは、メインとは別の会話です。選んだ会話に本体から話しかけ、返事もその会話から来ます。
+    「Muse から一覧を取得」を押すと、Muse にサイドチャット一覧を問い合わせて自動で取り込みます（<span id="side-max">32</span> 件まで）。
+    削除しても Muse 側の会話は消えません。</div>
+  <button id="side-sync">Muse から一覧を取得</button>
+  <div id="side-sync-msg" class="dim" style="margin-top:6px"></div>
   <ul id="side"><li class="dim">…</li></ul>
   <label for="side-id">セッション ID <span class="dim">（空欄なら新しく作る）</span></label>
   <input id="side-id" type="text" autocomplete="off" maxlength="40" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
@@ -220,6 +221,21 @@ function renderSide(side) {
     () => { if (confirm('「' + c.name + '」を一覧から削除しますか？\nMuse 側の会話は残ります。')) cmd(['side.delete=' + c.id]); }));
   $('side-new').disabled = side.list.length >= side.max;
   $('side-new').textContent = side.list.length >= side.max ? side.max + ' 件までです' : '追加して切り替え';
+  if (side.sync) {
+    const busy = side.sync.state === 'busy';
+    $('side-sync').disabled = busy;
+    $('side-sync').textContent = busy ? '一覧を取得中…' : 'Muse から一覧を取得';
+    const sm = $('side-sync-msg');
+    sm.textContent = side.sync.message || '';
+    sm.className = side.sync.state === 'ok' ? 'ok' : side.sync.state === 'error' ? 'bad' : 'dim';
+    if (side.sync.seq && side.sync.seq !== lastSyncSeq) {
+      const had = lastSyncSeq !== 0;
+      lastSyncSeq = side.sync.seq;
+      if (had && side.sync.message) {
+        say(side.sync.message, side.sync.state === 'ok' ? 'ok' : side.sync.state === 'error' ? 'bad' : '');
+      }
+    }
+  }
   if (side.bad && sideAsked) { sideAsked = false; say('セッション ID の形式が違います（8-4-4-4-12 の 36 文字）', 'bad'); }
 }
 
@@ -253,7 +269,10 @@ $('muse-save').onclick = async () => {
   if (await cmd(lines)) { $('token').value = ''; say('保存しました。', 'ok'); }
 };
 $('muse-test').onclick = () => cmd(['hatch.test']);
-let sideAsked = false;
+let sideAsked = false, lastSyncSeq = 0;
+$('side-sync').onclick = async () => {
+  if (await cmd(['side.sync'])) say('Muse にサイドチャット一覧を問い合わせています…');
+};
 $('side-new').onclick = async () => {
   const id = $('side-id').value.trim();
   if (id && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(id)) {

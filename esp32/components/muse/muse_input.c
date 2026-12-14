@@ -102,6 +102,7 @@
 #endif
 #include "muse_voice.h"
 #include "msw_avatar.h"   /* museStopWatch */
+#include "msw_side.h"     /* museStopWatch */
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
 #if CONFIG_MUSE_VIDEO
@@ -3167,7 +3168,7 @@ static bool console_command(char *line, bool whole)
         set_face(line + 5);
         return true;
     }
-    if (msw_avatar_console(line)) {   /* museStopWatch */
+    if (msw_avatar_console(line) || msw_side_console(line)) {   /* museStopWatch */
         return true;
     }
     if (muse_perf_console(line)) {

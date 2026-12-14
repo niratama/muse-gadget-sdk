@@ -430,7 +430,7 @@ static esp_err_t on_status(httpd_req_t *req)
         return forbid(req);
     }
     muse_state_poke();   /* an open settings page keeps auto-sleep away (not a sleeping screen awake) */
-    const size_t cap = 4096;
+    const size_t cap = 12288;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) {
         buf = malloc(cap);
@@ -468,8 +468,15 @@ static esp_err_t on_status(httpd_req_t *req)
         put_str(buf, cap, &o, aps[i].ssid);
         put(buf, cap, &o, ",\"rssi\":%d,\"secure\":%s}", aps[i].rssi, aps[i].secure ? "true" : "false");
     }
-    put(buf, cap, &o, "],\"side\":{\"cur\":%d,\"max\":%d,\"bad\":%s,\"list\":[", msw_side_current(), MSW_SIDE_MAX,
-        s_side_result == MSW_SIDE_BAD_ID ? "true" : "false");
+    msw_side_sync_t sync;
+    msw_side_sync_status(&sync);
+    static const char *const SYNC_NAMES[] = { "idle", "busy", "ok", "error" };
+    const char *sync_state = (unsigned)sync.state < 4 ? SYNC_NAMES[sync.state] : "idle";
+    put(buf, cap, &o, "],\"side\":{\"cur\":%d,\"max\":%d,\"bad\":%s,\"sync\":{\"state\":\"%s\",\"seq\":%u,\"message\":",
+        msw_side_current(), MSW_SIDE_MAX, s_side_result == MSW_SIDE_BAD_ID ? "true" : "false",
+        sync_state, (unsigned)sync.seq);
+    put_str(buf, cap, &o, sync.message);
+    put(buf, cap, &o, "},\"list\":[");
     int nside = msw_side_count();
     for (int i = 0; i < nside; i++) {
         msw_side_t sc;
@@ -521,6 +528,8 @@ static void run_line(char *line)
         muse_wifi_choose(line + 12);   /* a saved network, with its saved password */
     } else if (!strcmp(line, "side.main")) {   /* side chats (msw_side.h), by ID */
         msw_side_select(-1);
+    } else if (!strcmp(line, "side.sync")) {
+        msw_side_sync_start();
     } else if (!strcmp(line, "side.new")) {
         msw_side_add(NULL);
     } else if (!strncmp(line, "side.add=", 9)) {

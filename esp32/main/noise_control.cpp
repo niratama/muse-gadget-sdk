@@ -2217,12 +2217,12 @@ static char *build_register_json(void) {
             "会話そのものの ID（UUID、8-4-4-4-12、大文字小文字どちらでも）。エージェントのセッション ID ではない。"));
         cJSON *side_opt = cJSON_CreateObject();
         cJSON_AddItemToObject(side_opt, "name", string_param(
-            "Museストップウォッチに出す短い名前（23 バイトまで。日本語なら 7 文字）。"
+            "Museストップウォッチに出す短い名前（47 バイトまで。日本語なら約 15 文字）。"
             "すでに一覧にあれば名前を変える。"));
         add_command(commands, "side.add",
-                    "会話をサイドチャットの一覧（Museストップウォッチの 設定 > Muse > Side chat）に足す。"
+                    "会話をサイドチャットの一覧（Museストップウォッチの 設定 > Side chat）に足す。"
                     "すでにあれば足さない（added: false）。話す先は切り替えない。"
-                    "切り替えはユーザーがMuseストップウォッチで行う。8 個まで。",
+                    "切り替えはユーザーがMuseストップウォッチで行う。32 個まで。",
                     side_req, side_opt);
         add_command(commands, "side.list",
                     "Museストップウォッチにあるサイドチャットの一覧（id、name）と、今話している先"

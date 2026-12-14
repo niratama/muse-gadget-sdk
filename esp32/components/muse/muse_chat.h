@@ -194,6 +194,10 @@ size_t muse_hatch_turn_audio_wait(const int16_t *pcm, size_t frames, int wait_ms
  * press ends a typed turn; a typed turn is refused while a voice turn runs.
  */
 void muse_hatch_text_turn(char *text);
+/* museStopWatch: typed text turn with an in-process reply sink (called on the
+ * hatch task with type "text", "final", "message_done", "done", or "error"). */
+typedef void (*muse_hatch_text_sink_t)(const char *type, const char *text, void *arg);
+bool muse_hatch_text_turn_to(char *text, muse_hatch_text_sink_t sink, void *arg);
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 /* As muse_hatch_text_turn, and also drives the on-screen THINKING/SPEAKING
  * avatar and paged reply captions on the WG1200 touchscreen. */
