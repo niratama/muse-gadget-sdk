@@ -51,6 +51,7 @@
 #include "saan_pcm.h"
 #include "saanotts.h"
 #include "saanotts_stream.h"
+#include "text2mecab.h"
 
 #define MAX_IDS 350                 /* upstream SAAN_MAX_IDS (the model's trained length) */
 #define IDS_CAP (2 * 512 + 3)       /* upstream SAAN_G2P_IDS_CAP */
@@ -156,6 +157,8 @@ typedef struct {
     size_t arena_n;
     int32_t *ids;
     uint32_t *pull_us;
+    char *src;
+    char *norm;
 } work_t;
 
 /* The PSRAM work area is taken at start-up and kept: about 120 KB in one
@@ -175,10 +178,18 @@ static bool work_alloc(work_t *w)
                                                                         : (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     w->ids = heap_caps_malloc(IDS_CAP * sizeof(int32_t), MALLOC_CAP_SPIRAM);
     w->pull_us = heap_caps_malloc(MAX_PULLS * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-    if (!w->arena || !w->ids || !w->pull_us) {
+    w->src = heap_caps_malloc(SAAN_KANJI_KEY_MAX, MALLOC_CAP_SPIRAM);
+    w->norm = heap_caps_malloc(SAAN_KANJI_KEY_MAX, MALLOC_CAP_SPIRAM);
+    if (!w->arena || !w->ids || !w->pull_us || !w->src || !w->norm) {
         printf("@msw.tts error no memory: arena %u B in %s (largest free %u)\n", (unsigned)w->arena_n,
                s_cfg.arena_int ? "internal" : "psram",
                (unsigned)heap_caps_get_largest_free_block(s_cfg.arena_int ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM));
+        free(w->arena);
+        free(w->ids);
+        free(w->pull_us);
+        free(w->src);
+        free(w->norm);
+        memset(w, 0, sizeof *w);
         return false;
     }
     if (!s_cfg.arena_int && !s_keep.arena) {
@@ -198,6 +209,8 @@ static void work_free(work_t *w)
     free(w->arena);
     free(w->ids);
     free(w->pull_us);
+    free(w->src);
+    free(w->norm);
     memset(w, 0, sizeof *w);
 }
 
@@ -237,9 +250,29 @@ static sy_t synth(const char *text, size_t nbytes, work_t *w, sink_fn sink, stat
         if (gs != SAAN_G2P_OK) {
             return SY_FAIL;
         }
-    } else if (route == SAAN_G2P_ROUTE_DICT) {
+    } else if (route == SAAN_G2P_ROUTE_DICT || (route == SAAN_G2P_ROUTE_REJECT && why == SAAN_G2P_ERR_UNKNOWN)) {
+        /* Open JTalk's njd_set_pronunciation / njd_set_digit expect fullwidth
+         * ASCII and katakana produced by text2mecab(). Normalize here so pure
+         * kana intermediate input (SAAN_G2P_ROUTE_KANA) stays untouched while
+         * halfwidth letters, digits, symbols and katakana are spoken properly. */
+        if (nbytes >= SAAN_KANJI_KEY_MAX) {
+            return SY_TOO_LONG;
+        }
+        memcpy(w->src, text, nbytes);
+        w->src[nbytes] = '\0';
+        text2mecab_result_t tr = text2mecab(w->norm, SAAN_KANJI_KEY_MAX, w->src);
+        if (tr == TEXT2MECAB_RESULT_RANGE_ERROR) {
+            return SY_TOO_LONG;
+        }
+        if (tr != TEXT2MECAB_RESULT_SUCCESS) {
+            return SY_FAIL;
+        }
+        size_t norm_n = strlen(w->norm);
+        if (norm_n == 0) {
+            return SY_OK;
+        }
         st->kanji = true;
-        saan_kanji_status ks = saan_kanji_to_ids(&s_dict, text, nbytes, w->arena, w->arena_n, w->ids, IDS_CAP,
+        saan_kanji_status ks = saan_kanji_to_ids(&s_dict, w->norm, norm_n, w->arena, w->arena_n, w->ids, IDS_CAP,
                                                  &n_ids, &n_tok);
         if (ks == SAAN_KANJI_ERR_TOO_LONG || ks == SAAN_KANJI_ERR_IDS) {
             return SY_TOO_LONG;
