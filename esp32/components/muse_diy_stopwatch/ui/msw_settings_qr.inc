@@ -19,8 +19,9 @@
 
 static lv_obj_t *s_qr, *s_qr_show;
 static lv_obj_t *s_qr_ap_state, *s_qr_ap_off_btn;
-static lv_obj_t *s_qr_code, *s_qr_text;
+static lv_obj_t *s_qr_code, *s_qr_text, *s_qr_switch_btn;
 static bool s_qr_show_ap;            /* which QR s_qr_show holds */
+static bool s_qr_web_prefer_ap;      /* when both STA and AP are up, which Web QR to encode */
 static char s_qr_shown[128];          /* its data, to redraw only on a change */
 
 /* Montserrat 16 for ASCII, the CJK caption font for Japanese. */
@@ -99,26 +100,53 @@ static void msw_qr_fill(void)
         memset(pass, 0, sizeof(pass));
         memset(epass, 0, sizeof(epass));
         memset(data, 0, sizeof(data));
+        if (s_qr_switch_btn) {
+            lv_obj_add_flag(s_qr_switch_btn, LV_OBJ_FLAG_HIDDEN);
+        }
     } else {
-        /* The QR carries the access key; the text shows the plain address. */
+        /* The QR carries the access key; the text shows the plain address.
+         * When AP mode is active alongside home Wi-Fi, prefer the AP URL
+         * (192.168.4.1) by default so a phone joined to museSW-XXXX doesn't
+         * time out trying to reach the home LAN IP, with a button to switch. */
         char sta[MSW_URL_MAX], ap[MSW_URL_MAX], keyed[MSW_URL_MAX];
         msw_web_sta_url(sta);
         msw_web_ap_url(ap);
-        if (sta[0]) {
+        bool both = sta[0] && ap[0];
+        bool use_ap = ap[0] && (!sta[0] || s_qr_web_prefer_ap);
+        if (use_ap) {
+            msw_web_key_url(ap, keyed);
+            msw_qr_set(keyed);
+            snprintf(text, sizeof(text),
+                     "AP モードで本体に接続したスマホで読み取ると、設定ページが開きます。\n%s%s%s",
+                     ap, sta[0] ? "\n（同じ Wi-Fi: " : "", sta[0] ? sta : "");
+            if (sta[0]) {
+                strlcat(text, "）", sizeof(text));
+            }
+        } else if (sta[0]) {
             msw_web_key_url(sta, keyed);
             msw_qr_set(keyed);
             snprintf(text, sizeof(text),
                      "本体と同じ Wi-Fi のスマホで読み取ると、設定ページが開きます。\n%s%s%s",
-                     sta, ap[0] ? "\nAP モードで接続中のスマホは: " : "", ap);
-        } else if (ap[0]) {
-            msw_web_key_url(ap, keyed);
-            msw_qr_set(keyed);
-            snprintf(text, sizeof(text),
-                     "AP モードで本体に接続したスマホで読み取ると、設定ページが開きます。\n%s", ap);
+                     sta, ap[0] ? "\n（AP モード: " : "", ap[0] ? ap : "");
+            if (ap[0]) {
+                strlcat(text, "）", sizeof(text));
+            }
         } else {
             msw_qr_set("");
             snprintf(text, sizeof(text),
                      "Wi-Fi に接続していません。\n先に Wi-Fi に接続するか、AP Mode QR を使ってください。");
+        }
+        if (s_qr_switch_btn) {
+            if (both) {
+                lv_obj_remove_flag(s_qr_switch_btn, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_t *lbl = lv_obj_get_child(s_qr_switch_btn, 0);
+                const char *cap = use_ap ? "Wi-Fi QR" : "AP QR";
+                if (lbl && strcmp(lv_label_get_text(lbl), cap) != 0) {
+                    lv_label_set_text(lbl, cap);
+                }
+            } else {
+                lv_obj_add_flag(s_qr_switch_btn, LV_OBJ_FLAG_HIDDEN);
+            }
         }
         if (!msw_web_running()) {
             strlcat(text, "\n（Web サーバーを起動できませんでした）", sizeof(text));
@@ -127,6 +155,13 @@ static void msw_qr_fill(void)
     if (strcmp(lv_label_get_text(s_qr_text), text) != 0) {
         lv_label_set_text(s_qr_text, text);
     }
+}
+
+static void msw_on_qr_switch(lv_event_t *e)
+{
+    (void)e;
+    s_qr_web_prefer_ap = !s_qr_web_prefer_ap;
+    msw_qr_fill();
 }
 
 static void msw_build_qr_show(lv_obj_t *tile)
@@ -141,6 +176,9 @@ static void msw_build_qr_show(lv_obj_t *tile)
     lv_qrcode_set_quiet_zone(s_qr_code, true);
     lv_obj_add_flag(s_qr_code, LV_OBJ_FLAG_HIDDEN);
     s_qr_text = msw_jp_note(list, COLOR_TEXT, "");
+    button(list, "Wi-Fi QR", COLOR_ACCENT, msw_on_qr_switch, NULL);
+    s_qr_switch_btn = lv_obj_get_child(list, lv_obj_get_child_count(list) - 1);
+    lv_obj_add_flag(s_qr_switch_btn, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void msw_open_qr(bool ap)
@@ -168,6 +206,7 @@ static void msw_on_ap_qr(lv_event_t *e)
 static void msw_on_web_qr(lv_event_t *e)
 {
     (void)e;
+    s_qr_web_prefer_ap = msw_ap_on();
     msw_web_start();
     msw_open_qr(false);
 }
@@ -234,6 +273,7 @@ static void msw_forget_page(lv_obj_t *p)
     }
     if (p == s_qr_show) {
         s_qr_show = NULL;
+        s_qr_switch_btn = NULL;
         s_qr_shown[0] = '\0';
     }
 }

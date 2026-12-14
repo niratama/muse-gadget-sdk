@@ -122,8 +122,14 @@ bool msw_ap_start(void)
     strlcpy((char *)cfg.ap.password, pass, sizeof(cfg.ap.password));
     cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
     cfg.ap.max_connection = AP_MAX_CLIENTS;
-    cfg.ap.channel = 1;   /* follows the station's channel once it is connected */
+    wifi_ap_record_t sta_ap = { 0 };
+    if (esp_wifi_sta_get_ap_info(&sta_ap) == ESP_OK && sta_ap.primary >= 1 && sta_ap.primary <= 13) {
+        cfg.ap.channel = sta_ap.primary;
+    } else {
+        cfg.ap.channel = 1;
+    }
     cfg.ap.pmf_cfg.required = false;
+    uint8_t ap_ch = cfg.ap.channel;
     err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
     memset(&cfg, 0, sizeof(cfg));
     memset(pass, 0, sizeof(pass));
@@ -146,7 +152,9 @@ bool msw_ap_start(void)
 #endif
     s_ap_on = true;
     unlock();
-    ESP_LOGI(TAG, "AP on: %s", ssid);
+    char ap_url[MSW_URL_MAX];
+    msw_web_ap_url(ap_url);
+    ESP_LOGI(TAG, "AP on: %s ch=%u url=%s", ssid, (unsigned)ap_ch, ap_url);
     msw_web_start();
     return true;
 }
@@ -232,18 +240,22 @@ static const char *web_key(void)
     if (s_key[0]) {
         return s_key;
     }
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
-        size_t n = sizeof(s_key);
-        if (nvs_get_str(h, "web_key", s_key, &n) != ESP_OK || strlen(s_key) != KEY_LEN) {
-            make_random(s_key, KEY_LEN);
-            nvs_set_str(h, "web_key", s_key);
-            nvs_commit(h);
+    lock();
+    if (!s_key[0]) {
+        nvs_handle_t h;
+        if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+            size_t n = sizeof(s_key);
+            if (nvs_get_str(h, "web_key", s_key, &n) != ESP_OK || strlen(s_key) != KEY_LEN) {
+                make_random(s_key, KEY_LEN);
+                nvs_set_str(h, "web_key", s_key);
+                nvs_commit(h);
+            }
+            nvs_close(h);
+        } else {
+            make_random(s_key, KEY_LEN);   /* this boot only */
         }
-        nvs_close(h);
-    } else {
-        make_random(s_key, KEY_LEN);   /* this boot only */
     }
+    unlock();
     return s_key;
 }
 
@@ -273,7 +285,14 @@ static bool authed(httpd_req_t *req)
 {
     char v[KEY_LEN + 2];
     size_t n = sizeof(v);
-    return httpd_req_get_cookie_val(req, COOKIE, v, &n) == ESP_OK && key_ok(v);
+    if (httpd_req_get_cookie_val(req, COOKIE, v, &n) == ESP_OK && key_ok(v)) {
+        return true;
+    }
+    /* Fallback for QR in-app browsers that withhold or drop cookies. */
+    if (httpd_req_get_hdr_value_str(req, "X-MSW-Key", v, sizeof(v)) == ESP_OK && key_ok(v)) {
+        return true;
+    }
+    return false;
 }
 
 /* ---------- Web server ---------- */
@@ -299,27 +318,30 @@ static void send_locked(httpd_req_t *req)
 
 static esp_err_t on_root(httpd_req_t *req)
 {
-    char q[48], k[KEY_LEN + 2];
-    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
-        httpd_query_key_value(q, "k", k, sizeof(k)) == ESP_OK && key_ok(k)) {
-        /* Keep the key in a cookie and drop it from the address bar. */
-        char cookie[96];
-        snprintf(cookie, sizeof(cookie), COOKIE "=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict", web_key());
-        httpd_resp_set_status(req, "303 See Other");
+    char q[192], k[KEY_LEN + 2];
+    bool has_q = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK;
+    bool q_ok = has_q && httpd_query_key_value(q, "k", k, sizeof(k)) == ESP_OK && key_ok(k);
+    char cookie[96];
+    if (q_ok) {
+        /* Set the cookie and serve the settings page directly (no 303 redirect,
+         * which mobile QR browsers often follow without a SameSite=Strict cookie).
+         * The page script strips ?k=... from the address bar via replaceState. */
+        snprintf(cookie, sizeof(cookie), COOKIE "=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax", web_key());
         httpd_resp_set_hdr(req, "Set-Cookie", cookie);
-        httpd_resp_set_hdr(req, "Location", "/");
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        esp_err_t err = httpd_resp_send(req, NULL, 0);
-        memset(cookie, 0, sizeof(cookie));
-        return err;
-    }
-    if (!authed(req)) {
+    } else if (!authed(req)) {
+        ESP_LOGI(TAG, "GET / locked (has_q=%d)", has_q ? 1 : 0);
         send_locked(req);
         return ESP_OK;
     }
+    ESP_LOGI(TAG, "GET / ok (via=%s)", q_ok ? "query" : "cookie");
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, (const char *)msw_web_html_start, msw_web_html_end - msw_web_html_start);
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+    esp_err_t err = httpd_resp_send(req, (const char *)msw_web_html_start, msw_web_html_end - msw_web_html_start);
+    if (q_ok) {
+        memset(cookie, 0, sizeof(cookie));
+    }
+    return err;
 }
 
 static esp_err_t forbid(httpd_req_t *req)
@@ -572,7 +594,7 @@ bool msw_web_start(void)
         return true;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_open_sockets = 4;
+    cfg.max_open_sockets = 6;
     cfg.lru_purge_enable = true;
     cfg.stack_size = 6144;
 #if CONFIG_SPIRAM_FETCH_INSTRUCTIONS && CONFIG_SPIRAM_RODATA
