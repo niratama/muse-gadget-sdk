@@ -626,7 +626,7 @@ LV_FONT_DECLARE(muse_font_latin_16)
 #endif
 
 #if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
-LV_FONT_DECLARE(muse_font_cjk_noto_jp_16)
+#include "fonts/muse_font_part.h"
 #define LABEL_CJK_FONT muse_font_cjk_noto_jp_16
 #elif CONFIG_MUSE_CJK_FONT_NOTO
 LV_FONT_DECLARE(muse_font_cjk_noto_16)
@@ -640,6 +640,23 @@ const lv_font_t *muse_lang_label_font(const char *text, const lv_font_t *plain)
 {
 #if CONFIG_MUSE_CJK_FONT
     if (muse_text_has_cjk(text)) {
+#if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
+        if (plain && !plain->fallback && plain->line_height >= 16) {
+            static const lv_font_t *plain_base[4];
+            static lv_font_t plain_copy[4];
+            for (size_t i = 0; i < 4; i++) {
+                if (plain_base[i] == plain) {
+                    return &plain_copy[i];
+                }
+                if (!plain_base[i]) {
+                    plain_copy[i] = *plain;
+                    plain_copy[i].fallback = muse_font_cjk_jp_for(plain);
+                    plain_base[i] = plain;
+                    return &plain_copy[i];
+                }
+            }
+        }
+#endif
         /* The CJK font has no ASCII: a copy that falls back to unscii-16,
          * or with CONFIG_MUSE_LATIN_FONT to the accented font (ASCII
          * included), draws a mixed label's other letters too. */

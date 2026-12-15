@@ -200,10 +200,11 @@ static void scale_geometry(void)
     title_fb = *type->title;
     label_fb = *type->label;
     value_fb = *type->value;
-    title_fb.fallback = label_fb.fallback = value_fb.fallback = msw_font_cjk(sym);   /* museStopWatch: CJK in Settings rows */
-    s_font_title = &title_fb;
-    s_font_label = &label_fb;
-    s_font_value = &value_fb;
+    title_fb.fallback = label_fb.fallback = value_fb.fallback = sym;
+    /* museStopWatch: match each Settings role's own size to its CJK fallback. */
+    s_font_title = msw_font_cjk(&title_fb);
+    s_font_label = msw_font_cjk(&label_fb);
+    s_font_value = msw_font_cjk(&value_fb);
     /* A grown list's Bluetooth row says On / Off
      * where its longest state, "Not connected", can't sit whole beside the
      * label (Status keeps the full words). */

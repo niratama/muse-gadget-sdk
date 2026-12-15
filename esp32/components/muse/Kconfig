@@ -580,11 +580,13 @@ menu "Muse"
     config MUSE_CJK_FONT_NOTO_JP
         bool "Draw CJK with Noto Sans JP instead of Unifont (museStopWatch)"
         depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO && !MUSE_UI_FREEINK
+        select LV_FONT_FMT_TXT_LARGE
         default n
         help
-            Anti-aliased Noto Sans JP Medium at 16 px, 4 bpp, with Japanese
-            glyph shapes: kana, CJK punctuation, fullwidth forms and all of
-            JIS X 0208 (6355 kanji), bitmaps mapped from the msw_font partition.
+            Anti-aliased Noto Sans JP Medium at 16, 20 and 24 px, 4 bpp, with
+            Japanese glyph shapes: kana, CJK punctuation, fullwidth forms and
+            all of JIS X 0208 (6355 kanji), bitmaps packed in the msw_font
+            partition (MSWF v2) and matched to each base font's size.
             tools/muse/gen_cjk_noto_jp_font.sh and split_cjk_noto_jp_font.py make it.
 
     config MUSE_LATIN_FONT

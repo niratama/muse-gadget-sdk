@@ -10,53 +10,71 @@
 #include "muse_text.h"
 
 #if CONFIG_MUSE_CJK_FONT_NOTO_JP
-LV_FONT_DECLARE(muse_font_cjk_noto_jp_16)
-#define CJK_FONT (&muse_font_cjk_noto_jp_16)
+#include "fonts/muse_font_part.h"
+#define CJK_FONT_FOR(f) muse_font_cjk_jp_for(f)
+#define HAS_CJK_FONT 1
+static bool is_cjk_font(const lv_font_t *f)
+{
+    return f == &muse_font_cjk_noto_jp_16 || f == &muse_font_cjk_noto_jp_20 || f == &muse_font_cjk_noto_jp_24;
+}
 #elif CONFIG_MUSE_CJK_FONT_NOTO
 LV_FONT_DECLARE(muse_font_cjk_noto_16)
-#define CJK_FONT (&muse_font_cjk_noto_16)
+#define CJK_FONT_FOR(f) (&muse_font_cjk_noto_16)
+#define HAS_CJK_FONT 1
+static bool is_cjk_font(const lv_font_t *f) { return f == &muse_font_cjk_noto_16; }
 #elif CONFIG_MUSE_CJK_FONT
 LV_FONT_DECLARE(muse_font_cjk_16)
-#define CJK_FONT (&muse_font_cjk_16)
+#define CJK_FONT_FOR(f) (&muse_font_cjk_16)
+#define HAS_CJK_FONT 1
+static bool is_cjk_font(const lv_font_t *f) { return f == &muse_font_cjk_16; }
 #endif
 
-#define CACHE_MAX 16
+#define CACHE_MAX 24
 
-#ifdef CJK_FONT
+#ifdef HAS_CJK_FONT
 static bool has_cjk(const lv_font_t *font)
 {
     for (const lv_font_t *f = font; f; f = f->fallback) {
-        if (f == CJK_FONT) {
+        if (is_cjk_font(f)) {
             return true;
         }
     }
     return false;
 }
-#endif
 
-const lv_font_t *msw_font_cjk(const lv_font_t *font)
+static const lv_font_t *chain_cjk(const lv_font_t *font, const lv_font_t *cjk)
 {
-#ifdef CJK_FONT
     static const lv_font_t *base[CACHE_MAX];
+    static const lv_font_t *tail[CACHE_MAX];
     static lv_font_t copy[CACHE_MAX];
-    if (!font || has_cjk(font)) {
-        return font;
-    }
     for (int i = 0; i < CACHE_MAX; i++) {
-        if (base[i] == font) {
+        if (base[i] == font && tail[i] == cjk) {
             return &copy[i];
         }
     }
-    /* Chain CJK at the tail of any existing fallback (e.g. panel-type -> symbols). */
-    const lv_font_t *fb = font->fallback ? msw_font_cjk(font->fallback) : CJK_FONT;
+    /* Chain the root font's matched CJK size at the tail of any existing fallback
+     * (e.g. panel-type -> symbols -> Noto JP matched to panel-type). */
+    const lv_font_t *fb = font->fallback ? chain_cjk(font->fallback, cjk) : cjk;
     for (int i = 0; i < CACHE_MAX; i++) {
         if (!base[i]) {
             copy[i] = *font;
             copy[i].fallback = fb;
             base[i] = font;
+            tail[i] = cjk;
             return &copy[i];
         }
     }
+    return font;
+}
+#endif
+
+const lv_font_t *msw_font_cjk(const lv_font_t *font)
+{
+#ifdef HAS_CJK_FONT
+    if (!font || has_cjk(font)) {
+        return font;
+    }
+    return chain_cjk(font, CJK_FONT_FOR(font));
 #endif
     return font;
 }

@@ -37,7 +37,7 @@
 #include "muse_subs_core.h"
 
 #if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
-LV_FONT_DECLARE(muse_font_cjk_noto_jp_16)
+#include "fonts/muse_font_part.h"
 #define CJK_FONT muse_font_cjk_noto_jp_16
 #elif CONFIG_MUSE_CJK_FONT_NOTO
 LV_FONT_DECLARE(muse_font_cjk_noto_16)
@@ -243,7 +243,11 @@ static void geometry(const muse_board_t *b)
     static lv_font_t cjk;
     if (s_font != &cjk) {
         cjk = *s_font;
+#if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
+        cjk.fallback = muse_font_cjk_jp_for(s_font);
+#else
         cjk.fallback = &CJK_FONT;
+#endif
         s_font = &cjk;
     }
 #endif

@@ -1101,7 +1101,7 @@ static const lv_font_t *font_pick(const lv_font_t *full, const lv_font_t *compac
 }
 
 #if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
-LV_FONT_DECLARE(muse_font_cjk_noto_jp_16)
+#include "fonts/muse_font_part.h"
 #define CJK_FONT muse_font_cjk_noto_jp_16
 #elif CONFIG_MUSE_CJK_FONT_NOTO
 LV_FONT_DECLARE(muse_font_cjk_noto_16)
@@ -1502,7 +1502,25 @@ static const lv_font_t *reply_font(const lv_font_t *base, lv_font_t *copy)
     if (font != base) {
         return font;
     }
-#if CONFIG_MUSE_CJK_FONT
+#if CONFIG_MUSE_CJK_FONT_NOTO_JP   /* museStopWatch */
+    const lv_font_t *cjk = muse_font_cjk_jp_for(base);
+#if CONFIG_MUSE_LATIN_FONT || CONFIG_MUSE_EMOJI
+    static lv_font_t cjk_copies[3];
+    int idx = cjk == &muse_font_cjk_noto_jp_24 ? 2 : cjk == &muse_font_cjk_noto_jp_20 ? 1 : 0;
+    if (!cjk_copies[idx].get_glyph_dsc) {
+        cjk_copies[idx] = *cjk;
+#if CONFIG_MUSE_LATIN_FONT
+        cjk_copies[idx].fallback = latin_caption_font();
+#else
+        cjk_copies[idx].fallback = &muse_font_emoji_16;
+#endif
+    }
+    cjk = &cjk_copies[idx];
+#endif
+    *copy = *base;
+    copy->fallback = cjk;
+    return copy;
+#elif CONFIG_MUSE_CJK_FONT
     *copy = *base;
     copy->fallback = caption_font();
     return copy;

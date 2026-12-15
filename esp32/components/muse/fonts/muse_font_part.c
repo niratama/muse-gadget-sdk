@@ -1,5 +1,6 @@
 /*
- * museStopWatch: maps the msw_font partition for muse_font_part.h.
+ * museStopWatch: maps the msw_font partition (MSWF v2 multi-size container)
+ * for muse_font_part.h and selects the best-matching Noto Sans JP size.
  */
 #include "muse_font_part.h"
 
@@ -10,14 +11,22 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#define HEADER 16
+#define HEADER_SIZE 16u
+#define ENTRY_SIZE  16u
+#define MAX_ENTRIES 8u
 
 typedef struct {
-    uint32_t size;
-    uint32_t hash;
-    const uint8_t *bitmaps;
+    const uint8_t *base;
+    uint32_t part_size;
     TaskHandle_t caller;
 } map_job_t;
+
+typedef struct {
+    uint32_t id;
+    uint32_t offset;
+    uint32_t size;
+    uint32_t hash;
+} mswf_entry_t;
 
 static uint32_t fnv1a(const uint8_t *p, size_t n)
 {
@@ -26,6 +35,18 @@ static uint32_t fnv1a(const uint8_t *p, size_t n)
         h = (h ^ p[i]) * 0x01000193u;
     }
     return h;
+}
+
+const lv_font_t *muse_font_cjk_jp_for(const lv_font_t *base)
+{
+    int lh = base ? base->line_height : 0;
+    if (lh >= 27) {
+        return &muse_font_cjk_noto_jp_24;
+    }
+    if (lh >= 21) {
+        return &muse_font_cjk_noto_jp_20;
+    }
+    return &muse_font_cjk_noto_jp_16;
 }
 
 /* esp_partition_mmap() freezes the cache, and IDF asserts that the caller's
@@ -37,29 +58,29 @@ static void map_task(void *arg)
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "msw_font");
     if (!p) {
         printf("@msw.font error no msw_font partition: Japanese shows as boxes (write it over USB)\n");
-    } else if (p->size < HEADER + job->size) {
-        printf("@msw.font error msw_font is %u B, the font needs %u\n", (unsigned)p->size,
-               (unsigned)(HEADER + job->size));
+    } else if (p->size < HEADER_SIZE) {
+        printf("@msw.font error msw_font too small (%u B)\n", (unsigned)p->size);
     } else {
         const void *ptr = NULL;
         esp_partition_mmap_handle_t h;
-        esp_err_t e = esp_partition_mmap(p, 0, HEADER + job->size, ESP_PARTITION_MMAP_DATA, &ptr, &h);
+        esp_err_t e = esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &ptr, &h);
         if (e != ESP_OK) {
             printf("@msw.font error mmap: %s\n", esp_err_to_name(e));
         } else {
             const uint8_t *b = ptr;
             uint32_t hdr[4];
             memcpy(hdr, b, sizeof(hdr));
-            uint32_t hash = hdr[2] == job->size ? fnv1a(b + HEADER, job->size) : 0;
-            if (memcmp(b, "MSWF", 4) != 0 || hdr[1] != 1 || hdr[2] != job->size || hdr[3] != job->hash ||
-                hash != job->hash) {
-                printf("@msw.font error msw_font holds another font (size %u, hash %08x; want %u, %08x):"
+            if (memcmp(b, "MSWF", 4) != 0 || hdr[1] != 2 || hdr[2] == 0 || hdr[2] > MAX_ENTRIES ||
+                HEADER_SIZE + hdr[2] * ENTRY_SIZE > p->size) {
+                printf("@msw.font error msw_font header invalid (ver %u, count %u; want MSWF v2):"
                        " Japanese shows as boxes (write it over USB)\n",
-                       (unsigned)hdr[2], (unsigned)hash, (unsigned)job->size, (unsigned)job->hash);
+                       (unsigned)hdr[1], (unsigned)hdr[2]);
                 esp_partition_munmap(h);
             } else {
-                job->bitmaps = b + HEADER;
-                printf("@msw.font mapped %u B of glyph bitmaps from flash\n", (unsigned)job->size);
+                job->base = b;
+                job->part_size = p->size;
+                printf("@msw.font mapped %u B partition (%u sizes)\n",
+                       (unsigned)p->size, (unsigned)hdr[2]);
             }
         }
     }
@@ -67,34 +88,87 @@ static void map_task(void *arg)
     vTaskDelete(NULL);
 }
 
-const uint8_t *muse_font_part_map(uint32_t size, uint32_t hash)
+const uint8_t *muse_font_part_map(uint32_t id, uint32_t size, uint32_t hash)
 {
     static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     static StaticSemaphore_t lock_buf;
     static SemaphoreHandle_t lock;
-    static volatile bool tried;
-    static const uint8_t *volatile bitmaps;
+    static bool mapped;
+    static const uint8_t *part_base;
+    static uint32_t part_size;
+    static struct {
+        uint32_t id;
+        bool checked;
+        const uint8_t *ptr;
+    } cache[MAX_ENTRIES];
+    static size_t cache_n;
 
-    if (tried) {
-        return bitmaps;
-    }
     taskENTER_CRITICAL(&mux);
     if (!lock) {
         lock = xSemaphoreCreateMutexStatic(&lock_buf);
     }
     taskEXIT_CRITICAL(&mux);
-    /* The first caller maps; the others wait for it (once, at the first text). */
+
     xSemaphoreTake(lock, portMAX_DELAY);
-    if (!tried) {
-        map_job_t job = { .size = size, .hash = hash, .caller = xTaskGetCurrentTaskHandle() };
+
+    for (size_t i = 0; i < cache_n; i++) {
+        if (cache[i].id == id && cache[i].checked) {
+            const uint8_t *r = cache[i].ptr;
+            xSemaphoreGive(lock);
+            return r;
+        }
+    }
+
+    if (!mapped) {
+        map_job_t job = { .caller = xTaskGetCurrentTaskHandle() };
         if (xTaskCreate(map_task, "msw_font_map", 3072, &job, 5, NULL) == pdPASS) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         } else {
             printf("@msw.font error map task\n");
         }
-        bitmaps = job.bitmaps;
-        tried = true;
+        part_base = job.base;
+        part_size = job.part_size;
+        mapped = true;
     }
+
+    const uint8_t *found = NULL;
+    if (part_base) {
+        uint32_t hdr[4];
+        memcpy(hdr, part_base, sizeof(hdr));
+        uint32_t count = hdr[2];
+        for (uint32_t i = 0; i < count; i++) {
+            mswf_entry_t e;
+            memcpy(&e, part_base + HEADER_SIZE + i * ENTRY_SIZE, sizeof(e));
+            if (e.id != id) {
+                continue;
+            }
+            if (e.size != size || e.hash != hash || e.offset > part_size || size > part_size - e.offset) {
+                printf("@msw.font error id %u mismatch (size %u hash %08x; want %u %08x)\n",
+                       (unsigned)id, (unsigned)e.size, (unsigned)e.hash, (unsigned)size, (unsigned)hash);
+            } else {
+                uint32_t actual = fnv1a(part_base + e.offset, size);
+                if (actual != hash) {
+                    printf("@msw.font error id %u corrupt (hash %08x; want %08x)\n",
+                           (unsigned)id, (unsigned)actual, (unsigned)hash);
+                } else {
+                    found = part_base + e.offset;
+                    printf("@msw.font verified %upx (%u B)\n", (unsigned)id, (unsigned)size);
+                }
+            }
+            break;
+        }
+        if (!found) {
+            printf("@msw.font error id %u not usable in msw_font (write it over USB)\n", (unsigned)id);
+        }
+    }
+
+    if (cache_n < MAX_ENTRIES) {
+        cache[cache_n].id = id;
+        cache[cache_n].checked = true;
+        cache[cache_n].ptr = found;
+        cache_n++;
+    }
+
     xSemaphoreGive(lock);
-    return bitmaps;
+    return found;
 }

@@ -1,8 +1,9 @@
 # museStopWatch overlay (loaded last, after sdkconfig.muse-m5stack-stopwatch).
 # Japanese replies need the CJK caption font.
 CONFIG_MUSE_CJK_FONT=y
-# Japanese glyphs, anti-aliased: Noto Sans JP Medium 16 px (JIS X 0208) mapped from msw_font.
+# Japanese glyphs, anti-aliased: Noto Sans JP Medium 16/20/24 px (JIS X 0208) mapped from msw_font.
 CONFIG_MUSE_CJK_FONT_NOTO_JP=y
+CONFIG_LV_FONT_FMT_TXT_LARGE=y
 # Settings > QR (AP Mode QR / Web QR) draws its codes with LVGL's QR widget.
 CONFIG_LV_USE_QRCODE=y
 
