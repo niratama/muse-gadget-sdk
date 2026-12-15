@@ -579,7 +579,7 @@ menu "Muse"
 
     config MUSE_CJK_FONT_NOTO_JP
         bool "Draw CJK with Noto Sans JP instead of Unifont (museStopWatch)"
-        depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO
+        depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO && !MUSE_UI_FREEINK
         default n
         help
             Anti-aliased Noto Sans JP Medium at 16 px, 4 bpp, with Japanese
