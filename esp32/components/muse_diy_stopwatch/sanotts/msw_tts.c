@@ -40,6 +40,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "chibi_tts.h"
 #include "g2p.h"
 #include "jdict.h"
 #include "msw_stack.h"
@@ -57,8 +58,10 @@
 #define IDS_CAP (2 * 512 + 3)       /* upstream SAAN_G2P_IDS_CAP */
 #define MAX_PULLS 256
 #define CHUNK_SAMPLES (SAAN_CHUNK * SAAN_HOP)
+#define CHIBI_CHUNK_SAMPLES (20 * CHIBI_HOP)
+#define MAX_CHUNK_SAMPLES (CHIBI_CHUNK_SAMPLES > CHUNK_SAMPLES ? CHIBI_CHUNK_SAMPLES : CHUNK_SAMPLES)
 #define TTS_GAIN 1.0f              /* see s_cfg.gain */
-#define TASK_STACK 12288            /* bench: about 7.7 KB used */
+#define TASK_STACK 16384           /* chibi vocoder FFT needs ~6.5 KB + OpenJTalk */
 
 static struct {
     bool arena_int;
@@ -68,13 +71,16 @@ static struct {
     int rep;
     bool quiet;   /* speech plays silence of the same length (tests at night) */
     float gain;   /* speech level: the model's output times this (msw.tts.cfg gain=) */
-} s_cfg = { false, false, 4, 0, 1, false, TTS_GAIN };   /* model from flash (2026-11-12, user decision) */
+    bool engine_chibi;  /* true: chibi-tts distilled (24 kHz), false: sanoTTS-jp (22.05 kHz) */
+    bool dual_core;     /* chibi-tts Core 1 worker (off by default: ESP32-S3 PIE #19445) */
+} s_cfg = { false, false, 4, 0, 1, false, TTS_GAIN, true, false };
 
-static const void *s_model_map, *s_dict_map;
-static size_t s_model_n, s_dict_n;
+static const void *s_model_map, *s_dict_map, *s_chibi_map;
+static size_t s_model_n, s_dict_n, s_chibi_n;
 static void *s_model_copy;
 static jdict_t s_dict;
 static bool s_dict_ok;
+static bool s_chibi_ok;
 static atomic_bool s_busy;
 
 /* --- model and dictionary ------------------------------------------------ */
@@ -105,22 +111,22 @@ static bool map_part(const char *label, const void **ptr, size_t *n)
  * in PSRAM, so a short task with an internal stack maps both, once. */
 static void map_task(void *arg)
 {
-    if (map_part("sano_model", &s_model_map, &s_model_n)) {
-        map_part("sano_dict", &s_dict_map, &s_dict_n);
-    }
+    map_part("sano_dict", &s_dict_map, &s_dict_n);
+    map_part("chibi_model", &s_chibi_map, &s_chibi_n);
+    map_part("sano_model", &s_model_map, &s_model_n);
     xTaskNotifyGive((TaskHandle_t)arg);
     vTaskDelete(NULL);
 }
 
-static bool open_all(void)
+static bool open_all(void *chibi_ws, size_t chibi_ws_n)
 {
-    if (!s_model_map || !s_dict_map) {
+    if (!s_dict_map || (!s_chibi_map && !s_model_map)) {
         if (xTaskCreate(map_task, "msw_tts_map", 3072, xTaskGetCurrentTaskHandle(), 5, NULL) != pdPASS) {
             printf("@msw.tts error map task\n");
             return false;
         }
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!s_model_map || !s_dict_map) {
+        if (!s_dict_map || (!s_chibi_map && !s_model_map)) {
             return false;
         }
     }
@@ -132,7 +138,13 @@ static bool open_all(void)
         }
         s_dict_ok = saan_kanji_init();
     }
-    if (s_cfg.model_psram && !s_model_copy) {
+    if (s_chibi_map && chibi_ws) {
+        chibi_tts_set_dual_core(s_cfg.dual_core);
+        s_chibi_ok = chibi_tts_init(s_chibi_map, s_chibi_n, chibi_ws, chibi_ws_n);
+    } else {
+        s_chibi_ok = false;
+    }
+    if (s_cfg.model_psram && !s_model_copy && s_model_map) {
         s_model_copy = heap_caps_aligned_alloc(16, s_model_n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (s_model_copy) {
             memcpy(s_model_copy, s_model_map, s_model_n);
@@ -142,7 +154,7 @@ static bool open_all(void)
         free(s_model_copy);
         s_model_copy = NULL;
     }
-    return true;
+    return s_dict_ok && ((s_cfg.engine_chibi && s_chibi_ok) || s_model_map != NULL);
 }
 
 static size_t arena_bytes(void)
@@ -153,17 +165,20 @@ static size_t arena_bytes(void)
 }
 
 typedef struct {
+    void *chibi_ws;
+    size_t chibi_ws_n;
     uint8_t *arena;
     size_t arena_n;
+    bool arena_owned;
     int32_t *ids;
     uint32_t *pull_us;
     char *src;
     char *norm;
 } work_t;
 
-/* The PSRAM work area is taken at start-up and kept: about 120 KB in one
- * piece, which later (an avatar loaded, a long chat) PSRAM may not have in
- * one piece even with far more free ("no memory: arena", 2026-11-10). */
+/* The PSRAM work area is taken at start-up and kept: unified chibi-tts workspace
+ * (~970 KiB) whose transient union also serves as the OpenJTalk / sanoTTS arena
+ * (zero duplicate PSRAM reservation). */
 static work_t s_keep;
 static atomic_bool s_keep_busy;   /* a bench and a say at once: the second takes its own */
 
@@ -173,18 +188,34 @@ static bool work_alloc(work_t *w)
         *w = s_keep;
         return true;
     }
-    w->arena_n = arena_bytes();
-    w->arena = heap_caps_aligned_alloc(16, w->arena_n, s_cfg.arena_int ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
-                                                                        : (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    memset(w, 0, sizeof *w);
+    if (!s_cfg.arena_int) {
+        w->chibi_ws_n = chibi_tts_workspace_bytes();
+        w->chibi_ws = heap_caps_aligned_alloc(128, w->chibi_ws_n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (w->chibi_ws) {
+            w->arena = (uint8_t *)chibi_tts_scratch_ptr(w->chibi_ws, &w->arena_n);
+            w->arena_owned = false;
+        }
+    }
+    if (!w->arena) {
+        w->arena_n = arena_bytes();
+        w->arena = heap_caps_aligned_alloc(16, w->arena_n, s_cfg.arena_int ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+                                                                            : (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        w->arena_owned = true;
+    }
     w->ids = heap_caps_malloc(IDS_CAP * sizeof(int32_t), MALLOC_CAP_SPIRAM);
     w->pull_us = heap_caps_malloc(MAX_PULLS * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
     w->src = heap_caps_malloc(SAAN_KANJI_KEY_MAX, MALLOC_CAP_SPIRAM);
     w->norm = heap_caps_malloc(SAAN_KANJI_KEY_MAX, MALLOC_CAP_SPIRAM);
     if (!w->arena || !w->ids || !w->pull_us || !w->src || !w->norm) {
-        printf("@msw.tts error no memory: arena %u B in %s (largest free %u)\n", (unsigned)w->arena_n,
+        printf("@msw.tts error no memory: ws %u / arena %u B in %s (largest free %u)\n",
+               (unsigned)w->chibi_ws_n, (unsigned)w->arena_n,
                s_cfg.arena_int ? "internal" : "psram",
                (unsigned)heap_caps_get_largest_free_block(s_cfg.arena_int ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM));
-        free(w->arena);
+        if (w->arena_owned) {
+            free(w->arena);
+        }
+        free(w->chibi_ws);
         free(w->ids);
         free(w->pull_us);
         free(w->src);
@@ -206,7 +237,10 @@ static void work_free(work_t *w)
         atomic_store(&s_keep_busy, false);
         return;
     }
-    free(w->arena);
+    if (w->arena_owned) {
+        free(w->arena);
+    }
+    free(w->chibi_ws);
     free(w->ids);
     free(w->pull_us);
     free(w->src);
@@ -223,10 +257,35 @@ typedef enum { SY_OK, SY_TOO_LONG, SY_REJECT, SY_FAIL, SY_STOPPED } sy_t;
 typedef struct {
     int n_ids, n_tok;
     bool kanji;
+    bool chibi;
     int32_t reject_byte;
     double g2p_ms, init_ms, first_ms, audio_s, synth_s, steady, p90;
+    double enc_ms, dec_ms, voc_ms;
+    float raw_peak;
     unsigned peak;
 } stats_t;
+
+typedef struct {
+    sink_fn sink;
+    int64_t t_first;
+    int64_t t0;
+    float raw_peak;
+} chibi_sink_ctx_t;
+
+static bool chibi_sink_cb(const float *pcm, int n, void *arg)
+{
+    chibi_sink_ctx_t *c = (chibi_sink_ctx_t *)arg;
+    if (c->t_first == 0) {
+        c->t_first = esp_timer_get_time() - c->t0;
+    }
+    for (int i = 0; i < n; i++) {
+        float a = pcm[i] < 0 ? -pcm[i] : pcm[i];
+        if (a > c->raw_peak) {
+            c->raw_peak = a;
+        }
+    }
+    return c->sink(pcm, n);
+}
 
 static int cmp_u32(const void *a, const void *b)
 {
@@ -288,6 +347,45 @@ static sy_t synth(const char *text, size_t nbytes, work_t *w, sink_fn sink, stat
     st->n_ids = n_ids;
     st->n_tok = n_tok;
     st->g2p_ms = (esp_timer_get_time() - t0) / 1000.0;
+
+    if (s_cfg.engine_chibi && s_chibi_ok) {
+        uint8_t chibi_tok[CHIBI_MAX_TOKENS];
+        int n_chibi = chibi_map_saan_ids(w->ids, n_ids, text, nbytes, chibi_tok, CHIBI_MAX_TOKENS);
+        if (n_chibi < 0) {
+            return SY_TOO_LONG;
+        }
+        if (n_chibi == 0) {
+            return SY_OK;
+        }
+        chibi_sink_ctx_t sctx = { sink, 0, esp_timer_get_time(), 0.0f };
+        chibi_stats_t cst = { 0 };
+        int cr = chibi_tts_synth(chibi_tok, n_chibi, chibi_sink_cb, &sctx, &cst);
+        if (cr == -1) {
+            return SY_TOO_LONG;
+        }
+        if (cr == 1) {
+            return SY_STOPPED;
+        }
+        if (cr != 0) {
+            printf("@msw.tts error chibi synth %d\n", cr);
+            return SY_FAIL;
+        }
+        st->chibi = true;
+        st->n_ids = n_chibi;
+        st->enc_ms = cst.enc_ms;
+        st->dec_ms = cst.dec_ms;
+        st->voc_ms = cst.voc_ms;
+        st->init_ms = cst.enc_ms + cst.dec_ms;
+        st->first_ms = sctx.t_first / 1000.0;
+        st->audio_s = (double)cst.samples / CHIBI_SAMPLE_RATE;
+        st->synth_s = (cst.enc_ms + cst.dec_ms + cst.voc_ms) / 1000.0;
+        st->steady = st->audio_s > 0 ? st->synth_s / st->audio_s : 0;
+        st->p90 = st->steady;
+        st->raw_peak = sctx.raw_peak;
+        st->peak = (unsigned)w->chibi_ws_n;
+        return SY_OK;
+    }
+
     if (n_ids > MAX_IDS) {
         return SY_TOO_LONG;
     }
@@ -356,6 +454,14 @@ static sy_t synth(const char *text, size_t nbytes, work_t *w, sink_fn sink, stat
 
 static void print_stats(const char *tag, int round, const stats_t *st)
 {
+    if (st->chibi) {
+        printf("@%s %d: chibi(%s) %s tok %d | g2p %.1f ms enc %.1f ms dec %.1f ms voc %.1f ms first %.1f ms"
+               " | audio %.3f s synth %.3f s | xRT %.3f | peak %.3f\n",
+               tag, round, chibi_tts_voice_name(), st->kanji ? "kanji" : "kana", st->n_ids,
+               st->g2p_ms, st->enc_ms, st->dec_ms, st->voc_ms, st->first_ms,
+               st->audio_s, st->synth_s, st->audio_s > 0 ? st->synth_s / st->audio_s : 0, st->raw_peak);
+        return;
+    }
     printf("@%s %d: %s ids %d tok %d | g2p %.1f ms init %.1f ms first %.1f ms | audio %.3f s synth %.3f s"
            " | xRT steady %.3f p90 %.3f full %.3f | arena peak %u\n",
            tag, round, st->kanji ? "kanji" : "kana", st->n_ids, st->n_tok, st->g2p_ms, st->init_ms, st->first_ms,
@@ -369,7 +475,7 @@ static int16_t *s_bench_pcm;
 
 static bool bench_sink(const float *pcm, int n)
 {
-    for (int i = 0; i < n && i < CHUNK_SAMPLES; i++) {
+    for (int i = 0; i < n && i < MAX_CHUNK_SAMPLES; i++) {
         s_bench_pcm[i] = saan_f32_to_i16(pcm[i]);
     }
     return true;
@@ -380,9 +486,10 @@ static void bench_task(void *arg)
     char *text = arg;
     work_t w = { 0 };
     const size_t int_free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    s_bench_pcm = heap_caps_malloc(CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (s_bench_pcm && work_alloc(&w) && open_all()) {
-        printf("@msw.tts cfg arena %s model %s prio %d core %d | int free %u largest %u\n",
+    s_bench_pcm = heap_caps_malloc(MAX_CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (s_bench_pcm && work_alloc(&w) && open_all(w.chibi_ws, w.chibi_ws_n)) {
+        printf("@msw.tts cfg engine %s dual %d arena %s model %s prio %d core %d | int free %u largest %u\n",
+               (s_cfg.engine_chibi && s_chibi_ok) ? "chibi" : "sano", s_cfg.dual_core ? 1 : 0,
                esp_ptr_external_ram(w.arena) ? "psram" : "int", s_model_copy ? "psram" : "flash-mmap",
                (int)uxTaskPriorityGet(NULL), (int)xPortGetCoreID(),
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -397,7 +504,9 @@ static void bench_task(void *arg)
                 break;
             }
             print_stats("msw.tts run", r, &st);
-            printf("@msw.tts sum %016llx\n", (unsigned long long)saan_pcm_checksum());
+            if (!st.chibi) {
+                printf("@msw.tts sum %016llx\n", (unsigned long long)saan_pcm_checksum());
+            }
             vTaskDelay(pdMS_TO_TICKS(50));
         }
         printf("@msw.tts mem: stack left %u B, int free %u (before %u) min %u, psram free %u\n",
@@ -417,14 +526,20 @@ static void bench_task(void *arg)
 
 /* --- speech: resampler and ring ---------------------------------------------- */
 
-#define RS_L 320    /* 16000 / 22050 = 320 / 441 */
-#define RS_M 441
-#define RS_T 24     /* taps */
+#define RS_L_22K 320    /* 16000 / 22050 = 320 / 441 */
+#define RS_M_22K 441
+#define RS_L_24K 2      /* 16000 / 24000 = 2 / 3 */
+#define RS_M_24K 3
+#define RS_T 24         /* taps */
 #define RING_N (MUSE_AUDIO_RATE * 6)            /* 6 s of 16 kHz audio, 192 KB */
 #define PREROLL (MUSE_AUDIO_RATE * 3 / 10)      /* start playing at 0.3 s buffered */
-#define IN_CAP (CHUNK_SAMPLES + RS_T)
+#define IN_CAP (MAX_CHUNK_SAMPLES + RS_T)
 
-static float *s_rs_h;          /* [RS_L][RS_T] */
+static float *s_rs_h_22k;      /* [RS_L_22K][RS_T] */
+static float *s_rs_h_24k;      /* [RS_L_24K][RS_T] */
+static const float *s_rs_h;    /* active filter table */
+static int s_rs_L = RS_L_24K;
+static int s_rs_M = RS_M_24K;
 static float *s_rs_in;         /* input samples not yet used, starting at absolute s_rs_in0 */
 static int64_t s_rs_in0, s_rs_out;
 static int s_rs_len;
@@ -437,31 +552,42 @@ static atomic_bool s_playing;            /* reached the pre-roll */
 static atomic_bool s_reply;              /* speaking a reply: the chat session reads the ring, not the player */
 static atomic_uint s_says;               /* says started (voice.say, >msw.say) */
 
+static void rs_build_table(float *tbl, int L, double sr)
+{
+    /* Low-pass at 7.2 kHz (under 16 kHz's 8 kHz Nyquist), Hann window, each phase summed to 1. */
+    const double fc = 2.0 * 7200.0 / sr;
+    for (int p = 0; p < L; p++) {
+        double sum = 0;
+        for (int j = 0; j < RS_T; j++) {
+            double d = (double)p / L + (RS_T / 2 - 1) - j;
+            double x = fc * d;
+            double sinc = fabs(x) < 1e-9 ? 1.0 : sin(M_PI * x) / (M_PI * x);
+            double win = 0.5 + 0.5 * cos(M_PI * d / (RS_T / 2));
+            double h = fabs(d) >= RS_T / 2 ? 0 : fc * sinc * win;
+            tbl[p * RS_T + j] = (float)h;
+            sum += h;
+        }
+        for (int j = 0; j < RS_T; j++) {
+            tbl[p * RS_T + j] /= (float)sum;
+        }
+    }
+}
+
 static bool rs_init(void)
 {
-    if (!s_rs_h) {
-        s_rs_h = heap_caps_malloc(RS_L * RS_T * sizeof(float), MALLOC_CAP_SPIRAM);
-        if (!s_rs_h) {
+    if (!s_rs_h_22k) {
+        s_rs_h_22k = heap_caps_malloc(RS_L_22K * RS_T * sizeof(float), MALLOC_CAP_SPIRAM);
+        if (!s_rs_h_22k) {
             return false;
         }
-        /* Low-pass at 7.2 kHz (under 16 kHz's 8 kHz Nyquist), Hann window, each phase summed to 1. */
-        const double fc = 2.0 * 7200.0 / SAAN_SR;
-        for (int p = 0; p < RS_L; p++) {
-            double sum = 0;
-            for (int j = 0; j < RS_T; j++) {
-                /* distance from output time to input sample j (taps centred) */
-                double d = (double)p / RS_L + (RS_T / 2 - 1) - j;
-                double x = fc * d;
-                double sinc = fabs(x) < 1e-9 ? 1.0 : sin(M_PI * x) / (M_PI * x);
-                double win = 0.5 + 0.5 * cos(M_PI * d / (RS_T / 2));
-                double h = fabs(d) >= RS_T / 2 ? 0 : fc * sinc * win;
-                s_rs_h[p * RS_T + j] = (float)h;
-                sum += h;
-            }
-            for (int j = 0; j < RS_T; j++) {
-                s_rs_h[p * RS_T + j] /= (float)sum;
-            }
+        rs_build_table(s_rs_h_22k, RS_L_22K, SAAN_SR);
+    }
+    if (!s_rs_h_24k) {
+        s_rs_h_24k = heap_caps_malloc(RS_L_24K * RS_T * sizeof(float), MALLOC_CAP_SPIRAM);
+        if (!s_rs_h_24k) {
+            return false;
         }
+        rs_build_table(s_rs_h_24k, RS_L_24K, CHIBI_SAMPLE_RATE);
     }
     if (!s_rs_in) {
         s_rs_in = heap_caps_malloc((IN_CAP + RS_T) * sizeof(float), MALLOC_CAP_SPIRAM);
@@ -538,8 +664,11 @@ static float limit(float y)
     return y < 0 ? -out : out;
 }
 
-static void rs_reset(void)
+static void rs_reset(bool is_chibi)
 {
+    s_rs_h = is_chibi ? s_rs_h_24k : s_rs_h_22k;
+    s_rs_L = is_chibi ? RS_L_24K : RS_L_22K;
+    s_rs_M = is_chibi ? RS_M_24K : RS_M_22K;
     /* Start with half a window of silence, so the first output is centred on sample 0. */
     s_rs_len = RS_T / 2 - 1;
     memset(s_rs_in, 0, s_rs_len * sizeof(float));
@@ -579,9 +708,9 @@ static bool rs_run(bool flush)
         s_rs_len += RS_T;
     }
     for (;;) {
-        const int64_t pos = s_rs_out * RS_M;   /* in units of 1/RS_L input samples */
-        const int64_t base = pos / RS_L;
-        const int phase = (int)(pos % RS_L);
+        const int64_t pos = s_rs_out * s_rs_M;   /* in units of 1/s_rs_L input samples */
+        const int64_t base = pos / s_rs_L;
+        const int phase = (int)(pos % s_rs_L);
         const int64_t i0 = base - (RS_T / 2 - 1);   /* first tap's absolute input index */
         const int off = (int)(i0 - s_rs_in0);
         if (off + RS_T > s_rs_len || (flush && base >= real_end)) {
@@ -603,7 +732,7 @@ static bool rs_run(bool flush)
         s_rs_out++;
     }
     /* Drop the input no later output needs. */
-    const int64_t next_i0 = (s_rs_out * RS_M) / RS_L - (RS_T / 2 - 1);
+    const int64_t next_i0 = (s_rs_out * s_rs_M) / s_rs_L - (RS_T / 2 - 1);
     int drop = (int)(next_i0 - s_rs_in0);
     if (drop > 0) {
         if (drop > s_rs_len) {
@@ -744,8 +873,8 @@ static void say_task(void *arg)
     work_t w = { 0 };
     int spoken = 0, dropped = 0;
     const int64_t t0 = esp_timer_get_time();
-    if (work_alloc(&w) && open_all()) {
-        rs_reset();
+    if (work_alloc(&w) && open_all(w.chibi_ws, w.chibi_ws_n)) {
+        rs_reset(s_cfg.engine_chibi && s_chibi_ok);
         size_t n = strlen(text);
         size_t start = 0;
         sy_t r = SY_OK;
@@ -945,9 +1074,11 @@ static const muse_reply_voice_t s_reply_voice = { rv_start, rv_read, rv_says, rv
 
 static void print_cfg(void)
 {
-    printf("@msw.tts cfg arena=%s model=%s prio=%d core=%s%d rep=%d quiet=%d gain=%.2f (arena %u B)\n", s_cfg.arena_int ? "int" : "psram",
+    printf("@msw.tts cfg engine=%s(%s) dual=%d arena=%s model=%s prio=%d core=%s%d rep=%d quiet=%d gain=%.2f (ws %u B)\n",
+           s_cfg.engine_chibi ? "chibi" : "sano", s_chibi_ok ? chibi_tts_voice_name() : "unloaded",
+           s_cfg.dual_core ? 1 : 0, s_cfg.arena_int ? "int" : "psram",
            s_cfg.model_psram ? "psram" : "flash", s_cfg.prio, s_cfg.core < 0 ? "any" : "", s_cfg.core < 0 ? 0 : s_cfg.core,
-           s_cfg.rep, s_cfg.quiet, s_cfg.gain, (unsigned)arena_bytes());
+           s_cfg.rep, s_cfg.quiet, s_cfg.gain, (unsigned)chibi_tts_workspace_bytes());
 }
 
 static void set_cfg(char *args)
@@ -958,7 +1089,12 @@ static void set_cfg(char *args)
             continue;
         }
         *v++ = 0;
-        if (!strcmp(tok, "arena")) {
+        if (!strcmp(tok, "engine")) {
+            s_cfg.engine_chibi = !strcmp(v, "chibi");
+        } else if (!strcmp(tok, "dual")) {
+            s_cfg.dual_core = atoi(v) != 0;
+            chibi_tts_set_dual_core(s_cfg.dual_core);
+        } else if (!strcmp(tok, "arena")) {
             s_cfg.arena_int = !strcmp(v, "int");
         } else if (!strcmp(tok, "model")) {
             s_cfg.model_psram = !strcmp(v, "psram");

@@ -1,0 +1,10 @@
+chibi-tts integration for M5Stack StopWatch
+===========================================
+
+This directory contains a distilled-only ESP32-S3 port of chibi-tts adapted from:
+- Corvelis/chibi-tts-esp32 (Apache-2.0): https://github.com/Corvelis/chibi-tts-esp32
+- simulacra-inc/chibi-runtime & chibi-tts (Copyright 2026 Sakasegawa, Apache-2.0):
+  https://github.com/simulacra-inc/chibi-tts
+
+Default voice model:
+- AILogDev/chibi-tts-ailog (Apache-2.0): https://huggingface.co/AILogDev/chibi-tts-ailog
