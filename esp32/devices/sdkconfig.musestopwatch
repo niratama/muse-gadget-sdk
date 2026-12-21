@@ -20,3 +20,6 @@ CONFIG_PARTITION_TABLE_FILENAME="partitions_musestopwatch.csv"
 
 # museStopWatch: keep full voice session buffers (8 MB PSRAM) so upstream sound.play is enabled.
 CONFIG_MUSE_VOICE_SESSION_COMPACT_BUFFERS=n
+
+# museStopWatch: enable live voice calls with Muse (Settings > Sound > Voice notes switches back).
+CONFIG_MUSE_REALTIME_VOICE=y
