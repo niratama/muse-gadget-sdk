@@ -75,7 +75,7 @@ void msw_side_sync_status(msw_side_sync_t *out);
 bool msw_side_console(const char *line);
 
 /* muse_chat_session.cpp: "" for the main chat. */
-bool muse_hatch_set_session_id(const char *id);
+bool muse_chat_set_session_id(const char *id);
 
 #ifdef __cplusplus
 }

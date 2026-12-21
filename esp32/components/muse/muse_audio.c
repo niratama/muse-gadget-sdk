@@ -667,8 +667,15 @@ void muse_audio_write_end(void)
     }
 }
 
-/* museStopWatch: sound.play's audio, added over what is played (main/msw_play.c). */
+/* museStopWatch: sound/voice overlay audio, added over what is played (main/msw_play.c). */
 void msw_audio_overlay(int16_t *mono, size_t n) __attribute__((weak));
+
+void muse_audio_write_drop(void)
+{
+    if (s_chain) {
+        muse_spk_chain_reset(s_chain);
+    }
+}
 
 esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
 {

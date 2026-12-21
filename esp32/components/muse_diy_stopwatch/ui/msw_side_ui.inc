@@ -13,8 +13,8 @@
 #include "esp_attr.h"
 #include "msw_side.h"
 
-static void build_hatch_page(lv_obj_t *tile);
-static void tick_hatch(void);
+static void build_muse_page(lv_obj_t *tile);
+static void tick_muse(void);
 
 /* ---------- confirm dialog ---------- */
 
@@ -91,7 +91,7 @@ static EXT_RAM_BSS_ATTR msw_side_t s_side_shown[MSW_SIDE_MAX];   /* as listed */
 static int s_side_n = -1;                        /* -1 before the first fill */
 static int s_side_shown_x = -1;
 static char s_side_ask_id[MSW_SIDE_ID_LEN + 1];
-static lv_obj_t *s_hatch_side, *s_home_side;     /* rows on the Muse and Settings home pages */
+static lv_obj_t *s_muse_side, *s_home_side;     /* rows on the Muse and Settings home pages */
 static bool s_side_from_home;                    /* true when opened from Settings home */
 
 static void msw_side_show_x(int i)
@@ -254,7 +254,7 @@ static void msw_on_side_from_home(lv_event_t *e)
     on_nav(e);
 }
 
-static void msw_on_side_from_hatch(lv_event_t *e)
+static void msw_on_side_from_muse(lv_event_t *e)
 {
     s_side_from_home = false;
     on_nav(e);
@@ -312,9 +312,9 @@ static void msw_tick_side_label(lv_obj_t *lbl)
     set_text(lbl, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : "Main");
 }
 
-static void msw_tick_hatch_side(void)
+static void msw_tick_muse_side(void)
 {
-    msw_tick_side_label(s_hatch_side);
+    msw_tick_side_label(s_muse_side);
 }
 
 static void msw_tick_home_side(void)
@@ -358,13 +358,13 @@ static bool msw_side_back(void)
     if (s_side_from_home) {
         return false;   /* let go_back() return to Settings home */
     }
-    if (!s_hatch) {
-        build_hatch_page(s_tile);
+    if (!s_muse) {
+        build_muse_page(s_tile);
     }
     lv_obj_t *p = s_side;
-    show(s_hatch);
+    show(s_muse);
     drop(p);
-    tick_hatch();
+    tick_muse();
     return true;
 }
 
@@ -379,11 +379,11 @@ static void msw_side_forget(lv_obj_t *p)
         s_side_shown_x = -1;
         memset(s_side_cards, 0, sizeof(s_side_cards));
         msw_dialog_close();
-        if (!s_side_from_home && s_hatch && s_hatch != s_current) {
-            drop(s_hatch);
+        if (!s_side_from_home && s_muse && s_muse != s_current) {
+            drop(s_muse);
         }
     }
-    if (p == s_hatch) {
-        s_hatch_side = NULL;
+    if (p == s_muse) {
+        s_muse_side = NULL;
     }
 }

@@ -135,7 +135,7 @@ static bool save_locked(void)
 /* Points the chat at the one in use. */
 static void apply_locked(void)
 {
-    muse_hatch_set_session_id(s_cur >= 0 ? s_list[s_cur].id : "");
+    muse_chat_set_session_id(s_cur >= 0 ? s_list[s_cur].id : "");
 }
 
 void msw_side_init(void)
@@ -716,7 +716,7 @@ bool msw_side_sync_start(void)
     sync_set_locked(MSW_SIDE_SYNC_BUSY, 0, "Muse から一覧を取得中…");
     unlock();
 
-    if (!muse_hatch_text_turn_to(prompt, on_sync_reply, NULL)) {
+    if (!muse_chat_text_turn_to(prompt, on_sync_reply, NULL)) {
         lock();
         free(s_sync_buf);
         s_sync_buf = NULL;

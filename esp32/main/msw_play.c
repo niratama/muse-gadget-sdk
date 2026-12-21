@@ -36,8 +36,8 @@
 
 static const char *TAG = "msw_play";
 
-uint8_t *muse_hatch_mp3_buffer(size_t *len);
-bool muse_hatch_voice_waiting(void);
+uint8_t *muse_chat_mp3_buffer(size_t *len);
+bool muse_chat_voice_waiting(void);
 
 #define OUT_RATE 16000
 #define LIST_CAP (8 * 1024)          /* index.m3u8 */
@@ -669,7 +669,7 @@ static bool buffers(void)
         return true;
     }
     size_t cap = 0;
-    uint8_t *b = muse_hatch_mp3_buffer(&cap);
+    uint8_t *b = muse_chat_mp3_buffer(&cap);
     if (!b || cap < LIST_CAP + RING_BYTES + WIN_BYTES + PCM_SAMPLES * 2) {
         return false;
     }
@@ -746,7 +746,7 @@ cJSON *msw_play_command(const char *command, const cJSON *params)
     }
     strlcpy(req.path, p, sizeof(req.path));
     if (voice) {
-        if (!muse_hatch_voice_waiting()) {
+        if (!muse_chat_voice_waiting()) {
             return error("no_turn", "voice.play only works while the user's voice turn waits for your reply");
         }
         const cJSON *cv = cJSON_GetObjectItem(params, "cv");

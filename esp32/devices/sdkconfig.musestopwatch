@@ -18,5 +18,5 @@ CONFIG_LV_DRAW_THREAD_STACK_SIZE=5120
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_musestopwatch.csv"
 CONFIG_PARTITION_TABLE_FILENAME="partitions_musestopwatch.csv"
 
-# museStopWatch: smaller voice session buffers (saves PSRAM and keeps internal RAM headroom).
-CONFIG_MUSE_HATCH_COMPACT_BUFFERS=y
+# museStopWatch: keep full voice session buffers (8 MB PSRAM) so upstream sound.play is enabled.
+CONFIG_MUSE_VOICE_SESSION_COMPACT_BUFFERS=n
