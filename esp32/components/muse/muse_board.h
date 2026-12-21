@@ -166,11 +166,15 @@ typedef struct {
     bool (*display_lock)(int timeout_ms);   /* -1 waits forever */
     void (*display_unlock)(void);
     void (*set_brightness)(int pct);        /* 0 = off */
-    /* How far the device is turned clockwise, in quarters (0-3), once at boot
-     * with the display lock held, before the UI is built: the board turns the
-     * picture back to upright, with touch, its rim hints and its keys' names.
+    /* How far the device is turned clockwise, in quarters (0-3), with the
+     * display lock held: the board turns the picture back to upright, with
+     * touch, its rim hints and its keys' names.
      * False: the panel refused, and none of them turned. NULL: fixed. */
     bool (*set_rotation)(int quarter_turns);
+    /* Optional accelerometer for display auto-rotation (millig in the unturned
+     * screen frame: x right, y up, z out of the screen). NULL: no auto-rotation. */
+    bool (*accel_enable)(bool on);
+    bool (*accel_read)(int16_t mg[3]);
     void (*panel_sleep)(bool sleep);        /* screen off; NULL: backlight only */
     /* Screen off with nothing to draw: stops LVGL's task and tick, and touch,
      * so the chip can light-sleep. Buttons still wake it. NULL: LVGL keeps

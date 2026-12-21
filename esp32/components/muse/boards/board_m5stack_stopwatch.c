@@ -604,6 +604,134 @@ static void imu_rest(void)
     i2c_master_bus_rm_device(imu);
 }
 
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && !CONFIG_CAPABILITIES_REGISTRY
+/* Lightweight BMI270 accelerometer-only driver for Display > Rotation > Auto (up / down).
+ * Uploads the Bosch config blob once on first enable; sleep/wake only toggles PWR_CTRL / PWR_CONF
+ * (~3.5 uA suspended) so resuming is fast and never re-uploads over I2C. */
+#define IMU_REG_DATA 0x0C           /* acc x, y, z (6 bytes), little endian */
+#define IMU_REG_STATUS 0x21         /* INTERNAL_STATUS, 1 = initialized */
+#define IMU_REG_ACC_CONF 0x40
+#define IMU_REG_INIT_CTRL 0x59
+#define IMU_REG_INIT_ADDR 0x5B
+#define IMU_REG_INIT_DATA 0x5E
+#define IMU_REG_PWR_CONF 0x7C
+#define IMU_REG_PWR_CTRL 0x7D
+#define IMU_INIT_CHUNK 256
+
+extern const uint8_t msw_bmi270_config[];
+extern const size_t msw_bmi270_config_size;
+static i2c_master_dev_handle_t s_imu;
+static bool s_imu_loaded, s_imu_on;
+
+static bool imu_load_config(void)
+{
+    uint8_t *buf = heap_caps_malloc(1 + IMU_INIT_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    uint8_t v = 0;
+    bool ok = false;
+    if (!buf || reg_read(s_imu, IMU_REG_CHIP_ID, &v, 1) != ESP_OK || v != IMU_CHIP_ID) {
+        goto done;
+    }
+    if (reg_write(s_imu, IMU_REG_CMD, (uint8_t[]){ IMU_SOFT_RESET }, 1) != ESP_OK) {
+        goto done;
+    }
+    vTaskDelay(pdMS_TO_TICKS(5));
+    if (reg_write(s_imu, IMU_REG_PWR_CONF, (uint8_t[]){ 0x00 }, 1) != ESP_OK) {
+        goto done;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+    if (reg_write(s_imu, IMU_REG_INIT_CTRL, (uint8_t[]){ 0x00 }, 1) != ESP_OK) {
+        goto done;
+    }
+    for (size_t off = 0; off < msw_bmi270_config_size; off += IMU_INIT_CHUNK) {
+        size_t n = msw_bmi270_config_size - off < IMU_INIT_CHUNK ? msw_bmi270_config_size - off : IMU_INIT_CHUNK;
+        uint8_t addr[2] = { (uint8_t)((off / 2) & 0x0F), (uint8_t)((off / 2) >> 4) };
+        if (reg_write(s_imu, IMU_REG_INIT_ADDR, addr, 2) != ESP_OK) {
+            goto done;
+        }
+        buf[0] = IMU_REG_INIT_DATA;
+        memcpy(buf + 1, msw_bmi270_config + off, n);
+        if (i2c_master_transmit(s_imu, buf, n + 1, 100) != ESP_OK) {
+            goto done;
+        }
+    }
+    if (reg_write(s_imu, IMU_REG_INIT_CTRL, (uint8_t[]){ 0x01 }, 1) != ESP_OK) {
+        goto done;
+    }
+    vTaskDelay(pdMS_TO_TICKS(25));
+    if (reg_read(s_imu, IMU_REG_STATUS, &v, 1) != ESP_OK || (v & 0x0F) != 1) {
+        ESP_LOGW(TAG, "BMI270: config not taken (status %02x)", v);
+        goto done;
+    }
+    ok = true;
+done:
+    free(buf);
+    return ok;
+}
+
+static bool accel_enable(bool on)
+{
+    if (!on) {
+        if (!s_imu_on) {
+            return true;
+        }
+        s_imu_on = false;
+        if (s_imu) {
+            reg_write(s_imu, IMU_REG_PWR_CTRL, (uint8_t[]){ 0x00 }, 1);
+            reg_write(s_imu, IMU_REG_PWR_CONF, (uint8_t[]){ 0x01 }, 1);
+        }
+        return true;
+    }
+    if (s_imu_on) {
+        return true;
+    }
+    if (!s_imu && add_device(IMU_ADDR, 400000, &s_imu) != ESP_OK) {
+        return false;
+    }
+    uint8_t st = 0;
+    if (!s_imu_loaded || reg_read(s_imu, IMU_REG_STATUS, &st, 1) != ESP_OK || (st & 0x0F) != 1) {
+        if (!imu_load_config()) {
+            ESP_LOGW(TAG, "BMI270: accel start failed");
+            return false;
+        }
+        s_imu_loaded = true;
+    } else {
+        if (reg_write(s_imu, IMU_REG_PWR_CONF, (uint8_t[]){ 0x00 }, 1) != ESP_OK) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    /* Accelerometer only: performance filter, normal bandwidth, 25 Hz (0xA6), +-4 g (0x01: 8192 LSB/g). */
+    const uint8_t conf[2] = { 0xA6, 0x01 };
+    if (reg_write(s_imu, IMU_REG_ACC_CONF, conf, 2) != ESP_OK ||
+        reg_write(s_imu, IMU_REG_PWR_CTRL, (uint8_t[]){ 0x04 }, 1) != ESP_OK ||
+        reg_write(s_imu, IMU_REG_PWR_CONF, (uint8_t[]){ 0x02 }, 1) != ESP_OK) {
+        return false;
+    }
+    s_imu_on = true;
+    ESP_LOGI(TAG, "BMI270: accel active (25 Hz)");
+    return true;
+}
+
+/* Unturned screen frame in millig: screen x = +chip y, screen y (up) = -chip x, screen z (out) = +chip z. */
+static bool accel_read(int16_t mg[3])
+{
+    if (!s_imu_on || !s_imu) {
+        return false;
+    }
+    uint8_t d[6];
+    if (reg_read(s_imu, IMU_REG_DATA, d, sizeof(d)) != ESP_OK) {
+        return false;
+    }
+    int16_t rx = (int16_t)(d[0] | d[1] << 8);
+    int16_t ry = (int16_t)(d[2] | d[3] << 8);
+    int16_t rz = (int16_t)(d[4] | d[5] << 8);
+    mg[0] = (int16_t)(((int32_t)ry * 1000) / 8192);
+    mg[1] = (int16_t)(((int32_t)-rx * 1000) / 8192);
+    mg[2] = (int16_t)(((int32_t)rz * 1000) / 8192);
+    return true;
+}
+#endif
+
 #if CONFIG_CAPABILITIES_REGISTRY
 /*
  * The vibration motor, on the expander's IO9 as its PWM1 output. M5's factory
@@ -1096,9 +1224,14 @@ static void turn_keys(int quarter_turns, int geom)
 static void te_start(int quarter_turns)
 {
 #if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH   /* (the TriviaPOD's pin map isn't published) */
+    static bool started;
     if (quarter_turns) {
+        if (started) {
+            muse_lcd_bands_set_te(-1);
+        }
         return;
     }
+    started = true;
     muse_lcd_bands_set_te_phase(300, "the 1.75-inch 466x466 CO5300");
     muse_lcd_bands_set_te(LCD_TE);
 #else
@@ -1728,6 +1861,10 @@ static muse_board_t s_board = {
     .display_unlock = esp_lv_adapter_unlock,
     .set_brightness = set_brightness,
     .set_rotation = ROTATES ? set_rotation : NULL,
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && !CONFIG_CAPABILITIES_REGISTRY
+    .accel_enable = accel_enable,
+    .accel_read = accel_read,
+#endif
     .safe_display_off = safe_display_off,
     .panel_sleep = panel_sleep,
     .display_pause = display_pause,

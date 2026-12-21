@@ -268,6 +268,9 @@ if(CONFIG_MUSE_ENABLED)
         if(CONFIG_CAPABILITIES_REGISTRY)
             # BMI270 registry/lifecycle adapter; vendor driver is a gated managed dependency.
             list(APPEND srcs "boards/bmi270_device.c" "boards/imu_events.c")
+        elseif(CONFIG_MUSE_BOARD_M5STACK_STOPWATCH)
+            # museStopWatch: Bosch BMI270 config image for up/down auto-rotation.
+            list(APPEND srcs "boards/msw_bmi270_config.c")
         endif()
     elseif(CONFIG_MUSE_BOARD_SEEED_WIO_TRACKER_L2)
         list(APPEND srcs "boards/board_seeed_wio_tracker_l2.c")

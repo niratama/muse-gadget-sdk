@@ -1337,6 +1337,14 @@ void muse_lcd_bands_video_met(uint32_t *frames, uint32_t *met, uint32_t *groups,
 
 void muse_lcd_bands_set_te(int gpio)
 {
+    if (gpio < 0) {
+        s_te_on = false;
+        return;
+    }
+    if (s_te_gpio == gpio) {
+        s_te_on = true;
+        return;
+    }
     s_te_gpio = gpio;
     const gpio_config_t io = {
         .pin_bit_mask = 1ULL << gpio,

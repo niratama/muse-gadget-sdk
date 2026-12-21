@@ -232,7 +232,9 @@ esp_err_t muse_settings_init(void)
     }
     load_u8("talk", &s.talk);
     load_u8("rotation", &s.rotation);
-    s.rotation &= 3;
+    if (s.rotation > MUSE_ROTATION_AUTO_FLIP) {
+        s.rotation = 0;
+    }
     if (s.talk > MUSE_TALK_BUTTON) {
         s.talk = MUSE_TALK_BUTTON;
     }
@@ -376,9 +378,9 @@ static void rotation_put_back(void)
     nvs_commit(s_nvs);
 }
 
-esp_err_t muse_settings_set_rotation(int quarter_turns)
+esp_err_t muse_settings_set_rotation(int mode)
 {
-    const uint8_t want = (uint8_t)(quarter_turns & 3);
+    const uint8_t want = (mode >= 0 && mode <= MUSE_ROTATION_AUTO_FLIP) ? (uint8_t)mode : 0;
     esp_err_t err = nvs_set_u8(s_nvs, "rotation", want);
     if (err == ESP_ERR_NVS_REMOVE_FAILED) {
         err = ESP_OK;   /* written: only the old record stayed (as token_store) */
@@ -399,7 +401,7 @@ esp_err_t muse_settings_set_rotation(int quarter_turns)
         }
         return read;   /* the turn this boot runs stands */
     }
-    s.rotation = stored & 3;
+    s.rotation = stored <= MUSE_ROTATION_AUTO_FLIP ? stored : 0;
     return s.rotation == want ? ESP_OK : err != ESP_OK ? err : ESP_FAIL;
 }
 

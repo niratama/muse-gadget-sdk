@@ -3471,6 +3471,169 @@ static void update_control_hints(muse_mode_t mode)
     }
 }
 
+/* Auto up/down rotation (MUSE_ROTATION_AUTO_FLIP): polls the board's accelerometer
+ * while awake and flips between 0 (Upright) and 2 (Upside down) with hysteresis. */
+#define AUTO_FLIP_POLL_US 150000     /* 150 ms between polls */
+#define AUTO_FLIP_SETTLE_US 60000    /* wait for first 25 Hz sample after enabling */
+#define AUTO_FLIP_Y_MG 400           /* ~24 deg tilt from horizontal before flipping */
+#define AUTO_FLIP_Y_MARGIN_MG 100    /* |y| must beat |x| by this margin (ignore sideways) */
+#define AUTO_FLIP_STABLE_N 3         /* 3 consecutive samples (~450 ms) */
+
+static bool s_auto_flip_on, s_auto_flip_fast;
+static int s_auto_flip_cand = -1;
+static int s_auto_flip_count;
+static int64_t s_auto_flip_next_us;
+
+static int auto_flip_sample_q(void)
+{
+    int16_t mg[3];
+    if (!muse_board->accel_read || !muse_board->accel_read(mg)) {
+        return -1;
+    }
+    int32_t mag_sq = (int32_t)mg[0] * mg[0] + (int32_t)mg[1] * mg[1] + (int32_t)mg[2] * mg[2];
+    if (mag_sq < 650L * 650L || mag_sq > 1350L * 1350L) {
+        return -1;
+    }
+    int ax = mg[0] < 0 ? -mg[0] : mg[0];
+    int ay = mg[1] < 0 ? -mg[1] : mg[1];
+    if (ay < AUTO_FLIP_Y_MG || ay < ax + AUTO_FLIP_Y_MARGIN_MG) {
+        return -1;
+    }
+    return mg[1] < 0 ? 2 : 0;
+}
+
+static void auto_flip_set_active(bool on, bool fast)
+{
+    if (on) {
+        if (!muse_board->accel_enable || !muse_board->accel_read) {
+            return;
+        }
+        if (muse_board->accel_enable(true)) {
+            s_auto_flip_on = true;
+            s_auto_flip_fast = fast;
+            s_auto_flip_cand = -1;
+            s_auto_flip_count = 0;
+            s_auto_flip_next_us = esp_timer_get_time() + AUTO_FLIP_SETTLE_US;
+        }
+    } else {
+        if (s_auto_flip_on && muse_board->accel_enable) {
+            muse_board->accel_enable(false);
+        }
+        s_auto_flip_on = false;
+        s_auto_flip_fast = false;
+        s_auto_flip_cand = -1;
+        s_auto_flip_count = 0;
+    }
+}
+
+static int auto_flip_boot(void)
+{
+    if (!muse_board->accel_enable || !muse_board->accel_read) {
+        return 0;
+    }
+    if (!muse_board->accel_enable(true)) {
+        return 0;
+    }
+    s_auto_flip_on = true;
+    vTaskDelay(pdMS_TO_TICKS(50));
+    int q = auto_flip_sample_q();
+    s_auto_flip_next_us = esp_timer_get_time() + AUTO_FLIP_POLL_US;
+    return q >= 0 ? q : 0;
+}
+
+static bool apply_rotation_live(int q)
+{
+    if (!muse_board->set_rotation || q < 0 || q > 3) {
+        return false;
+    }
+    if (q == s_rotation) {
+        return true;
+    }
+    if (!muse_board->set_rotation(q)) {
+        return false;
+    }
+    s_rotation = q;
+    place_rim_hints();
+    if (s_ptt_hint) {
+        lv_obj_align(s_ptt_hint, s_rim[0].align, s_rim[0].x, s_rim[0].y);
+        lv_obj_align(s_spk_hint, s_rim[1].align, s_rim[1].x, s_rim[1].y);
+        lv_obj_align(s_pwr_hint, s_rim[2].align, s_rim[2].x, s_rim[2].y);
+    }
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && CONFIG_MUSE_REALTIME_VOICE
+    s_call_hint_fits[0] = s_call_hint_fits[1] = false;
+#endif
+    update_control_hints(muse_state_mode(NULL));
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_invalidate(lv_layer_top());
+    lv_obj_invalidate(lv_layer_sys());
+    return true;
+}
+
+bool muse_ui_set_rotation_mode(int mode)
+{
+    if (!muse_board->set_rotation) {
+        return false;
+    }
+    if (mode == MUSE_ROTATION_AUTO_FLIP) {
+        if (!muse_board->accel_enable || !muse_board->accel_read) {
+            return false;
+        }
+        if (s_rotation != 0 && s_rotation != 2) {
+            if (!apply_rotation_live(0)) {
+                return false;
+            }
+        }
+        auto_flip_set_active(true, true);
+        return s_auto_flip_on;
+    }
+    auto_flip_set_active(false, false);
+    return apply_rotation_live(mode);
+}
+
+static void auto_flip_tick(void)
+{
+    if (!s_auto_flip_on || s_dark) {
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (now < s_auto_flip_next_us) {
+        return;
+    }
+    s_auto_flip_next_us = now + AUTO_FLIP_POLL_US;
+    if (s_indev && lv_indev_get_state(s_indev) == LV_INDEV_STATE_PRESSED) {
+        return;   /* never flip mid-touch or drag */
+    }
+    int want = auto_flip_sample_q();
+    if (want < 0) {
+        s_auto_flip_cand = -1;
+        s_auto_flip_count = 0;
+        return;
+    }
+    if (want == s_rotation) {
+        s_auto_flip_fast = false;
+        s_auto_flip_cand = -1;
+        s_auto_flip_count = 0;
+        return;
+    }
+    if (s_auto_flip_fast) {
+        s_auto_flip_fast = false;
+        s_auto_flip_cand = -1;
+        s_auto_flip_count = 0;
+        apply_rotation_live(want);
+        return;
+    }
+    if (want != s_auto_flip_cand) {
+        s_auto_flip_cand = want;
+        s_auto_flip_count = 1;
+        return;
+    }
+    if (++s_auto_flip_count >= AUTO_FLIP_STABLE_N) {
+        s_auto_flip_cand = -1;
+        s_auto_flip_count = 0;
+        apply_rotation_live(want);
+    }
+}
+
 /* The volume swipe's fading vertical indicator (#401), on the top layer;
  * not on the v1.0 home (build_screen). */
 static void build_volume_hint(void)
@@ -3786,6 +3949,7 @@ static bool update_sleep(void)
         lv_obj_set_style_bg_opa(s_cover, LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
         drop_held_touch();   /* nor does one held while it goes dark */
+        auto_flip_set_active(false, false);
         s_dark = true;
         prompt_hidden();   /* a setup prompt on a dark screen isn't on show: it arms again once lit */
     } else if (!asleep && s_dark) {
@@ -3795,6 +3959,9 @@ static bool update_sleep(void)
         }
         if (muse_board->panel_sleep) {
             muse_board->panel_sleep(false);
+        }
+        if (muse_settings_rotation() == MUSE_ROTATION_AUTO_FLIP) {
+            auto_flip_set_active(true, true);
         }
         /* Woken by a button: drop the cover now. Woken by touch: on release. */
         if (lv_obj_get_style_bg_opa(s_cover, 0) == LV_OPA_COVER) {
@@ -4996,6 +5163,7 @@ static void frame_tick_body(void)
         return;   /* video covers everything */
     }
 #endif
+    auto_flip_tick();
 #if CONFIG_MUSE_APP_VIEW
     if (muse_app_view_tick()) {
         muse_menu_close();
@@ -5286,8 +5454,16 @@ esp_err_t muse_ui_start(void)
     muse_board->display_lock(-1);
     lvgl_file_decoders_out();
     /* Under the lock: LVGL's task already reads touch. */
-    if (muse_board->set_rotation && muse_board->set_rotation(muse_settings_rotation())) {
-        s_rotation = muse_settings_rotation();
+    if (muse_board->set_rotation) {
+        if (muse_settings_rotation() == MUSE_ROTATION_AUTO_FLIP &&
+            muse_board->accel_enable && muse_board->accel_read) {
+            int init_q = auto_flip_boot();
+            if (muse_board->set_rotation(init_q)) {
+                s_rotation = init_q;
+            }
+        } else if (muse_board->set_rotation(muse_settings_rotation())) {
+            s_rotation = muse_settings_rotation();
+        }
     }
     place_rim_hints();
     /* Until someone picks a Text size, replies keep the size they had before

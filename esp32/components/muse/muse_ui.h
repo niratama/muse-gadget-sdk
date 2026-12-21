@@ -155,8 +155,11 @@ bool muse_ui_settings_prompt_covered(void);
  * time: a new ask replaces the last. LVGL's task. */
 void muse_ui_settings_prompt_ask(void (*shown)(uint32_t seq));
 #endif
-/* The Settings > Display > Rotation row the screen runs: the saved one once the board applied it at boot, else 0. */
+/* The Settings > Display > Rotation quarter-turn currently on screen (0-3). */
 int muse_ui_rotation(void);
+/* Apply a Settings > Display > Rotation choice live (0-3 or MUSE_ROTATION_AUTO_FLIP).
+ * Returns true if applied without needing a restart (LVGL task). */
+bool muse_ui_set_rotation_mode(int mode);
 #if CONFIG_LV_USE_SNAPSHOT
 /* Bench-only, from any task: select the touch tile without pretending a/s
  * are touch-menu navigation. No effect on non-touch boards. */

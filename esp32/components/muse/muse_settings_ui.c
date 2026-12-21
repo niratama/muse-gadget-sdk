@@ -354,8 +354,11 @@ static const char *const CHARGED_NAMES[] = { "Always", "Never" };
 static lv_obj_t *s_chg_checks[2], *s_chg_rows[2];
 static int s_chg_shown = -1;
 /* Rotation, where the board can turn its screen (muse_board_t.set_rotation). */
-static const char *const ROTATION_NAMES[] = { "Upright", "90\xc2\xb0 clockwise", "Upside down", "90\xc2\xb0 counterclockwise" };
-static lv_obj_t *s_rot_checks[4], *s_rot_popup, *s_rot_btn_lbl;
+#define ROTATION_COUNT 5
+static const char *const ROTATION_NAMES[ROTATION_COUNT] = {
+    "Upright", "90\xc2\xb0 clockwise", "Upside down", "90\xc2\xb0 counterclockwise", "Auto (up / down)"
+};
+static lv_obj_t *s_rot_checks[ROTATION_COUNT], *s_rot_popup, *s_rot_btn_lbl;
 static int s_rot_pending;
 
 /* Battery page. */
@@ -2373,8 +2376,13 @@ static void tick_rotation(void)
     if (!s_rot_checks[0]) {
         return;
     }
-    for (int i = 0; i < 4; i++) {   /* the turn it runs, which a panel that refused the saved one leaves upright */
-        set_text(s_rot_checks[i], i == muse_ui_rotation() ? LV_SYMBOL_OK : "");
+    int active = (muse_settings_rotation() == MUSE_ROTATION_AUTO_FLIP && s_rot_checks[MUSE_ROTATION_AUTO_FLIP])
+                     ? MUSE_ROTATION_AUTO_FLIP
+                     : muse_ui_rotation();
+    for (int i = 0; i < ROTATION_COUNT; i++) {
+        if (s_rot_checks[i]) {
+            set_text(s_rot_checks[i], i == active ? LV_SYMBOL_OK : "");
+        }
     }
 }
 
@@ -2439,8 +2447,15 @@ static void on_rotation_cancel(lv_event_t *e)
 static void on_rotation_choice(lv_event_t *e)
 {
     int q = (int)(intptr_t)lv_event_get_user_data(e);
-    if (q == muse_ui_rotation() && q == muse_settings_rotation()) {
+    if (q == muse_settings_rotation() && (q == MUSE_ROTATION_AUTO_FLIP || q == muse_ui_rotation())) {
         return;   /* (a saved turn the panel refused at boot can be confirmed again) */
+    }
+    if (!muse_ui_has_hold_region() || q == MUSE_ROTATION_AUTO_FLIP) {
+        if (muse_ui_set_rotation_mode(q)) {
+            (void)muse_settings_set_rotation(q);
+            tick_rotation();
+        }
+        return;
     }
     s_rot_pending = q;
     rotation_popup_close();
@@ -2539,8 +2554,9 @@ static void build_sleep_page(lv_obj_t *tile)
     }
     note(list, "On USB the screen times out as on battery. Tap the screen, press a button or plug in USB to wake.");
     if (muse_board->set_rotation) {
+        int n_rot = (muse_board->accel_enable && muse_board->accel_read) ? ROTATION_COUNT : 4;
         note(list, "Rotation");
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < n_rot; i++) {
             row(list, NULL, ROTATION_NAMES[i], &s_rot_checks[i], on_rotation_choice, (void *)(intptr_t)i);
             muse_theme_set_style_text_color(s_rot_checks[i], lv_color_hex(COLOR_ACCENT), 0);
         }
@@ -4373,10 +4389,10 @@ void muse_settings_ui_go_home(void)
  * (the bench's tap=set.<name>, the simulator's press=<name>). */
 static lv_obj_t *named(const char *what)
 {
-    if (!strncmp(what, "rot.", 4)) {   /* Display > Rotation: its rows rot.0-rot.3, and the popup's rot.confirm */
+    if (!strncmp(what, "rot.", 4)) {   /* Display > Rotation: its rows rot.0-rot.4, and the popup's rot.confirm */
         if (!strcmp(what + 4, "confirm")) return s_rot_btn_lbl ? lv_obj_get_parent(s_rot_btn_lbl) : NULL;
         int i = what[4] - '0';
-        return i >= 0 && i < 4 && !what[5] && s_rot_checks[i] ? row_card(s_rot_checks[i]) : NULL;
+        return i >= 0 && i < ROTATION_COUNT && !what[5] && s_rot_checks[i] ? row_card(s_rot_checks[i]) : NULL;
     }
     if (!strcmp(what, "back")) return s_current ? lv_obj_get_user_data(s_current) : NULL;   /* the title's chevron */
     if (!strcmp(what, "link.reset")) return s_link_reset_lbl ? lv_obj_get_parent(s_link_reset_lbl) : NULL;
