@@ -35,4 +35,4 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-u msw_tts_console")
 
 esptool_py_flash_to_partition(flash "sano_model" "${CMAKE_CURRENT_LIST_DIR}/model/voice-v4-int8.bin")
 esptool_py_flash_to_partition(flash "sano_dict" "${CMAKE_CURRENT_LIST_DIR}/model/k1-dict-44000-2mb.bin")
-esptool_py_flash_to_partition(flash "chibi_model" "${CMAKE_CURRENT_LIST_DIR}/model/chibi-ailog-distill.bin")
+esptool_py_flash_to_partition(flash "chibi_model" "${CMAKE_CURRENT_LIST_DIR}/model/chibi-yamato-distill.bin")

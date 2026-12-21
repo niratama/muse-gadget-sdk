@@ -5,7 +5,7 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 ## 主な追加・変更機能
 
 - **ローカル日本語音声合成（`chibi-tts` 蒸留版 / `sanoTTS-jp`）**
-  - 既定エンジンは 24 kHz 蒸留版 `chibi-tts`（`AILogDev/chibi-tts-ailog`、16 kHz へ 3:2 リサンプリングして逐次再生）。
+  - 既定エンジンは 24 kHz 蒸留版 `chibi-tts`（既定話者 `yamato`、`ailog` 等へパーティション書換のみで切替可。16 kHz へ 3:2 リサンプリングして逐次再生）。
   - 形態素解析・アクセント推定（G2P）は `sanoTTS-jp` の軽量 OpenJTalk 辞書（`sano_dict`）を共用。
   - `sanoTTS-jp` も同一フラッシュ上に共存しており、シリアルから `>msw.tts.cfg engine=sano` / `engine=chibi` で切り替え可能。
 - **Muse ライブ音声通話（`CONFIG_MUSE_REALTIME_VOICE=y`）**
@@ -22,7 +22,7 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 | `ota_0` / `ota_1` | `0x020000` / `0x420000` | 4 MiB × 2 | デュアル OTA アプリスロット |
 | `sano_model` | `0x830000` | 640 KiB | `sanoTTS-jp` 音声モデル（`voice-v4-int8.bin`） |
 | `sano_dict` | `0x8D0000` | 960 KiB | OpenJTalk 辞書（`k1-dict-44000-2mb.bin`、`chibi`/`sano` 共用） |
-| `chibi_model` | `0x9C0000` | 2.25 MiB | `chibi-tts` 蒸留専用モデル（`chibi-ailog-distill.bin`, `CHB1` 形式） |
+| `chibi_model` | `0x9C0000` | 2.25 MiB | `chibi-tts` 蒸留専用モデル（`chibi-yamato-distill.bin`, `CHB1` 形式） |
 | `msw_font` | `0xC00000` | 4 MiB | Noto Sans JP 16/20/24 px ビットマップ（`muse_font_cjk_noto_jp.bin`） |
 
 ※モデルバイナリの準備手順は [`sanotts/model/README.md`](sanotts/model/README.md) を参照してください。
