@@ -1,10 +1,41 @@
 chibi-tts integration for M5Stack StopWatch
 ===========================================
 
-This directory contains a distilled-only ESP32-S3 port of chibi-tts adapted from:
-- Corvelis/chibi-tts-esp32 (Apache-2.0): https://github.com/Corvelis/chibi-tts-esp32
-- simulacra-inc/chibi-runtime & chibi-tts (Copyright 2026 Sakasegawa, Apache-2.0):
-  https://github.com/simulacra-inc/chibi-tts
+This directory contains a distilled-only ESP32-S3 port of chibi-tts adapted for
+M5Stack StopWatch (Muse Gadgets SDK `dev/stopwatch`).
 
-Default voice model:
-- AILogDev/chibi-tts-ailog (Apache-2.0): https://huggingface.co/AILogDev/chibi-tts-ailog
+Upstream / referenced repositories
+----------------------------------
+
+1. Corvelis/chibi-tts-esp32 (Apache-2.0)
+   https://github.com/Corvelis/chibi-tts-esp32
+   - ESP32-S3 C++17 W8A8/PIE SIMD inference kernels, 5-bit block quantization,
+     distilled MLP decoder + pitch refinement layout, and source-filter vocoder.
+
+2. simulacra-inc/chibi-tts & simulacra-inc/chibi-runtime (Apache-2.0)
+   Copyright 2026 Sakasegawa
+   https://github.com/simulacra-inc/chibi-tts
+   https://github.com/simulacra-inc/chibi-runtime
+   - Original chibi-tts model architecture, 53-phoneme + pitch representation,
+     and source-filter synthesis design.
+
+3. AILogDev/chibi-tts-ailog (Apache-2.0)
+   https://huggingface.co/AILogDev/chibi-tts-ailog
+   Revision: c40de7f23ed963e0195401d69d13c51a4cd90839
+   - Default Japanese speaker weights (`model.safetensors`) and distilled
+     decoder (`ailog-distill.bin`, phase noise depth 0.85).
+
+4. ayutaz/sanoTTS-jp (MIT / BSD-3-Clause Open JTalk & naist-jdic)
+   https://github.com/ayutaz/sanoTTS-jp
+   - Reuses the on-device pruned Open JTalk / naist-jdic G2P frontend
+     (`sano_dict`) instead of chibi-yomi; `chibi_map_saan_ids()` converts its
+     phoneme and accent tokens into chibi-tts format.
+
+Modifications for M5Stack StopWatch
+-----------------------------------
+- Distilled-only `CHB1` flash partition format (encoder + duration + distilled
+  decoder/pitch head only, 2.11 MiB total) mapped via `esp_partition_mmap()`.
+- Phase-shared PSRAM workspace (~974 KiB), 64-frame mini-batched MLP decoder,
+  and 20-frame streaming vocoder feeding the 16 kHz audio ring.
+- Single-core default execution to avoid ESP32-S3 dual-core PIE errata
+  (ESP-IDF #19445) and Core 1 LVGL contention.
