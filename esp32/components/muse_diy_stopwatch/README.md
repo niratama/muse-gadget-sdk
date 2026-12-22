@@ -13,6 +13,7 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 - **日本語フォント（Noto Sans JP Medium 16 / 20 / 24 px, 4 bpp）**
   - JIS X 0208（7,064 字 × 3 サイズ）を `MSWF v2` 形式で 4 MiB の `msw_font` パーティションへ配置し、英字フォントサイズに合わせてフォールバック表示。
 - **その他 StopWatch 向け UI / 管理機能**
+  - BMI270 加速度センサーによる自動上下画面回転（**Settings > Display > Rotation > Auto (up / down)**）。
   - Web 設定画面（AP Mode QR / Web QR）、保存済み Wi-Fi 切替、サイドチャット切替、アバター切替、シリアルメモリ計測（`>msw.mem`）。
 
 ## 16 MiB Flash パーティション構成（`esp32/partitions_musestopwatch.csv`）
@@ -35,9 +36,10 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 | **museStopWatch** | https://github.com/haiatto/museStopWatch | Apache-2.0 | StopWatch 向けカスタマイズ基盤（日本語 UI・Web 設定・サイドチャット・`sanoTTS-jp` 統合） |
 | **sanoTTS-jp** | https://github.com/ayutaz/sanoTTS-jp | MIT（コード）/ 独自モデル規約（`sanotts/upstream/LICENSE-MODEL.md`） | ローカル日本語 TTS（`sanoTTS-jp`）および組込み OpenJTalk / `naist-jdic` 軽量辞書フロントエンド（`sano_dict`） |
 | **chibi-tts / chibi-runtime** | https://github.com/simulacra-inc/chibi-tts<br>https://github.com/simulacra-inc/chibi-runtime | Apache-2.0 (Copyright 2026 Sakasegawa) | `chibi-tts` モデル構造・音素/ピッチ仕様・ソースフィルタ合成アルゴリズム |
-| **chibi-tts-esp32** | https://github.com/Corvelis/chibi-tts-esp32 | Apache-2.0 | ESP32-S3 向け C++17 W8A8/PIE SIMD 推論カーネル、5-bit 量子化、小型蒸留デコーダーおよびピッチ補正構造 |
-| **chibi-tts-ailog** | https://huggingface.co/AILogDev/chibi-tts-ailog | Apache-2.0 | 既定の日本語話者モデルおよび蒸留済みデコーダー（`ailog-distill.bin`） |
+| **chibi-tts-esp32** | https://github.com/Corvelis/chibi-tts-esp32 | Apache-2.0 | ESP32-S3 向け C++17 W8A8/PIE SIMD 推論カーネル、5-bit 量子化、小型蒸留デコーダー・ピッチ補正構造、起動時 SIMD セルフテスト（`checkSimd`）、8 サンプル漸化式ボコーダ最適化 |
+| **chibi-tts-ailog** | https://huggingface.co/AILogDev/chibi-tts-ailog | Apache-2.0 | 配布済み蒸留日本語話者モデル（`ailog-distill.bin`、差替対応） |
 | **Noto CJK (Noto Sans JP)** | https://github.com/notofonts/noto-cjk | SIL OFL 1.1 | 日本語字幕・UI 用フォント（Noto Sans JP Medium 16 / 20 / 24 px） |
+| **Bosch BMI270 SensorAPI** | https://github.com/boschsensortec/BMI270_SensorAPI<br>（`M5StopWatch-UserDemo` 経由） | BSD-3-Clause (Copyright 2023 Bosch Sensortec GmbH) | BMI270 IMU 初期化コンフィグ（`v2.86.1`、`msw_bmi270_config.c`、自動上下画面回転に使用） |
 
 各コンポーネントの詳細は以下も参照してください。
 

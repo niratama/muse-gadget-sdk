@@ -10,7 +10,9 @@ Upstream / referenced repositories
 1. Corvelis/chibi-tts-esp32 (Apache-2.0)
    https://github.com/Corvelis/chibi-tts-esp32
    - ESP32-S3 C++17 W8A8/PIE SIMD inference kernels, 5-bit block quantization,
-     distilled MLP decoder + pitch refinement layout, and source-filter vocoder.
+     distilled MLP decoder + pitch refinement layout, source-filter vocoder
+     (8-sample recurrence excitation), and StopWatch startup SIMD self-test
+     (`checkSimd`).
 
 2. simulacra-inc/chibi-tts & simulacra-inc/chibi-runtime (Apache-2.0)
    Copyright 2026 Sakasegawa
@@ -39,3 +41,5 @@ Modifications for M5Stack StopWatch
   and 20-frame streaming vocoder feeding the 16 kHz audio ring.
 - Single-core default execution to avoid ESP32-S3 dual-core PIE errata
   (ESP-IDF #19445) and Core 1 LVGL contention.
+- Startup SIMD self-test (`checkSimd`) and zero-extra-PSRAM 8-sample recurrence
+  `pulseFrame()` excitation speedup.
