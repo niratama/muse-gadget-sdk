@@ -856,22 +856,25 @@ void pulseFrame(const float *f0, int t, int totalFrames, float &phaseStart, floa
     const float a = logf(f0[t]);
     const float d = (logf(f0[std::min(t + 1, totalFrames - 1)]) - a) / Hop;
     float sum = 0.f, carry = 0.f;
-    for (int j = 0; j < Hop; j++) {
-        float freq = fastExp(a + d * j);
-        uint32_t inc = uint32_t(nearest(freq * (4294967296.f / Rate)));
-        carry += float(inc & 65535);
-        sum += float(inc >> 16);
-        float phase = phaseStart + (sum + carry * (1.f / 65536.f)) * (1.f / 65536.f);
-        phase -= int(phase);
-        if (phase > .5f)
-            phase -= 1.f;
-        float count = 11280.f / freq;
-        int whole = int(count);
-        float u = (phase + 1.f) * Slots;
-        float denom = 2.f * sinTable((1.f + phase * .5f) * Slots);
-        float base =
-            fabsf(phase) < 1e-5f ? float(whole) : sinTable((whole + .5f) * u + Slots * .5f) / denom - .5f;
-        *dst++ = (base + (count - whole) * sinTable((whole + 1) * u + Slots * .25f)) * sqrtf(2.f / count);
+    float count = 11280.f / f0[t], gain = sqrtf(2.f / count);
+    const float ratio = expf(d), fall = 1.f / ratio, rise = sqrtf(ratio);
+    for (int j = 0; j < Hop; j += 8) {
+        float f = fastExp(a + d * j);
+        for (int k = 0; k < 8; k++) {
+            float freq = f;
+            f *= ratio;
+            uint32_t inc = uint32_t(nearest(freq * (4294967296.f / Rate)));
+            carry += float(inc & 65535);
+            sum += float(inc >> 16);
+            float phase = phaseStart + (sum + carry * (1.f / 65536.f)) * (1.f / 65536.f);
+            float p = fabsf(phase - nearest(phase)) * Slots;
+            int h = int(count);
+            float z = p < .01f ? float(h) : sinTable((h + .5f) * p) / (2.f * sinTable(.5f * p)) - .5f;
+            z += (count - h) * sinTable((h + 1) * p + Slots * .25f);
+            *dst++ = z * gain;
+            count *= fall;
+            gain *= rise;
+        }
     }
     phaseStart += (sum + carry * (1.f / 65536.f)) * (1.f / 65536.f);
     phaseStart -= int(phaseStart);
@@ -1089,6 +1092,24 @@ inline bool isNucleus(int chibiId) {
     return (chibiId >= 8 && chibiId <= 17) || chibiId == 35 || chibiId == 36;
 }
 
+// Startup SIMD self-test (adapted from Corvelis/chibi-tts-esp32/boards/stopwatch/src/main.cpp).
+bool checkSimd() {
+    alignas(16) int8_t x[192], y[192], z[192];
+    int ref192 = 0, ref48 = 0;
+    for (int i = 0; i < 192; ++i) {
+        x[i] = static_cast<int8_t>((71 * i % 253) - 126);
+        y[i] = static_cast<int8_t>((17 * i % 251) - 125);
+        ref192 += x[i] * y[i];
+        if (i < 48)
+            ref48 += x[i] * y[i];
+    }
+    copyAligned(z, x, sizeof(z));
+    return memcmp(x, z, sizeof(z)) == 0 && dot<48>(z, y) == ref48 && dot<192>(x, y) == ref192 &&
+           nearest(-1.75f) == -2;
+}
+
+bool simdVerified = false;
+
 bool textEndsExclamation(const char *s, size_t n) {
     while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == '\t'))
         n--;
@@ -1133,6 +1154,13 @@ bool chibi_tts_init(const void *model_map, size_t model_bytes, void *workspace, 
         hdr.decoder_offset != 128u + uint32_t(ttsBytes) ||
         hdr.total_bytes != hdr.decoder_offset + uint32_t(decoderBytes)) {
         return false;
+    }
+    if (!simdVerified) {
+        if (!checkSimd()) {
+            printf("@msw.tts error chibi SIMD self-test failed\n");
+            return false;
+        }
+        simdVerified = true;
     }
     const auto *base = static_cast<const int8_t *>(model_map);
     const bool needTables = (ws != workspace) || (phaseDepth != hdr.phase_depth);
