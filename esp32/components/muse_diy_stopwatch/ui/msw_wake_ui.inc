@@ -79,14 +79,14 @@ static void msw_on_wake_from_sound(lv_event_t *e)
 static void msw_tick_home_wake(void)
 {
     if (s_home_wake) {
-        set_text(s_home_wake, msw_wake_short_name(muse_wakeword_mode()));
+        set_text(s_home_wake, T(msw_wake_short_name(muse_wakeword_mode())));
     }
 }
 
 static void msw_tick_sound_wake(void)
 {
     if (s_sound_wake) {
-        set_text(s_sound_wake, msw_wake_short_name(muse_wakeword_mode()));
+        set_text(s_sound_wake, T(msw_wake_short_name(muse_wakeword_mode())));
     }
 }
 

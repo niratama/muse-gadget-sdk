@@ -9,12 +9,17 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
   - 形態素解析・アクセント推定（G2P）は `sanoTTS-jp` の軽量 OpenJTalk 辞書（`sano_dict`）を共用。
   - `sanoTTS-jp` も同一フラッシュ上に共存しており、シリアルから `>msw.tts.cfg engine=sano` / `engine=chibi` で切り替え可能。
 - **Muse ライブ音声通話（`CONFIG_MUSE_REALTIME_VOICE=y`）**
-  - 本家のリアルタイム音声通話を有効化（**Settings > Sound > Voice notes** で従来のボイスノート＋ローカル読み上げへ切替可）。
-- **日本語フォント（Noto Sans JP Medium 16 / 20 / 24 px, 4 bpp）**
-  - JIS X 0208（7,064 字 × 3 サイズ）を `MSWF v2` 形式で 4 MiB の `msw_font` パーティションへ配置し、英字フォントサイズに合わせてフォールバック表示。
+  - 本家のリアルタイム音声通話を有効化（**設定 > サウンド > ボイスノート優先** で従来のボイスノート＋ローカル読み上げへ切替可）。
+- **ウェイクワード（`CONFIG_MUSE_WAKEWORD_ENABLE=y` / ExecuTorch `"Hey Muse"`）**
+  - 本家標準の ExecuTorch + ESP-NN 版 `"Hey Muse"` 検出を有効化（ウェイクワード起動時はボイスノート＋ローカル日本語読み上げとして動作）。
+  - StopWatch 向けの 3 段階バッテリー保護（**オフ / 画面点灯中のみ / 点灯中 + USB**、電池＋画面消灯中は必ずスリープ）を統合（**設定 > ウェイクワード**、シリアル `>wake.off` / `>wake.screen` / `>wake.usb`）。
+  - `sound.play` を維持したまま Voice session の PSRAM バッファ（`MP3_BUF` 128 KiB / `IN_BYTES` 4 秒）を調整し、オフラインノート退避用の PSRAM 余白を確保。
+- **日本語フォント・日本語 UI ローカライズ（`CONFIG_MUSE_UI_LANG_JA=y`）**
+  - Noto Sans JP Medium 16 / 20 / 24 px（4 bpp、JIS X 0208 7,064 字 × 3 サイズ）を `MSWF v2` 形式で 4 MiB の `msw_font` パーティションへ配置。
+  - 本家の `muse_lang` 基盤に日本語（`MUSE_UI_LANG_JA`）を追加し、ステータス・キャプション・ペアリング・設定画面全体を日本語表示。
 - **その他 StopWatch 向け UI / 管理機能**
-  - BMI270 加速度センサーによる自動上下画面回転（**Settings > Display > Rotation > Auto (up / down)**）。
-  - Web 設定画面（AP Mode QR / Web QR）、保存済み Wi-Fi 切替、サイドチャット切替、アバター切替、シリアルメモリ計測（`>msw.mem`）。
+  - BMI270 加速度センサーによる自動上下画面回転（**設定 > 画面 > 画面の回転 > 自動 (上下反転)**）。
+  - Web 設定画面（AP Mode QR / Web QR）、保存済み Wi-Fi 切替、サイドチャット切替、アバター切替（公式アバター表示名 `Jolly` / ID `muse` 互換）、シリアルメモリ計測（`>msw.mem`）。
 
 ## 16 MiB Flash パーティション構成（`esp32/partitions_musestopwatch.csv`）
 

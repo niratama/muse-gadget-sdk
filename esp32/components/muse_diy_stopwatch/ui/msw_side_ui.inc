@@ -309,7 +309,7 @@ static void msw_tick_side_label(lv_obj_t *lbl)
     }
     msw_side_t sc;
     int cur = msw_side_current();
-    set_text(lbl, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : "Main");
+    set_text(lbl, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : T("Main"));
 }
 
 static void msw_tick_muse_side(void)

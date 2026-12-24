@@ -377,9 +377,9 @@ static lv_obj_t *s_text_back;
 
 /* ---------- building blocks ---------- */
 
-/* Screen text in Brazilian Portuguese (muse_lang.c); the other languages
- * keep these pages in English. */
-#if CONFIG_MUSE_UI_LANG_PT_BR
+/* Screen text in Brazilian Portuguese or Japanese (muse_lang.c); the other
+ * languages keep these pages in English. */
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_JA
 #define T(en) muse_lang_menu(en)
 #else
 #define T(en) (en)
@@ -397,8 +397,8 @@ static bool wide_layout(void)
 
 static const lv_font_t *settings_font(const lv_font_t *font)
 {
-#if CONFIG_MUSE_UI_LANG_PT_BR
-    /* unscii has no accented letters: Montserrat 16 with the Portuguese ones. */
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_JA
+    /* unscii has no accented/CJK letters: Montserrat 16 with language fallback. */
     if (font == &lv_font_unscii_16) {
         font = &lv_font_montserrat_16;
     }
@@ -418,9 +418,9 @@ static const lv_font_t *settings_font(const lv_font_t *font)
 /* A label's font with the screen language's letters, at the size given. */
 static const lv_font_t *lang_font(const lv_font_t *font)
 {
-#if CONFIG_MUSE_UI_LANG_PT_BR
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_JA
     if (font == &lv_font_unscii_16) {
-        font = &lv_font_montserrat_16;   /* unscii has no accented letters */
+        font = &lv_font_montserrat_16;   /* unscii has no accented/CJK letters */
     }
 #endif
     return muse_lang_montserrat(font);
@@ -550,8 +550,8 @@ static lv_obj_t *page(lv_obj_t *tile, const char *title, bool back, lv_obj_t **l
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
     catch_swipes(p);
 
-    char text[48];
-    snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", title);
+    char text[64];
+    snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", T(title));
     lv_obj_t *hit = lv_obj_create(p);
     lv_obj_remove_style_all(hit);
     lv_obj_set_size(hit, LV_SIZE_CONTENT, 44);
@@ -2046,7 +2046,7 @@ static void tick_muse(void)
     char sdk_fp[MUSE_LINK_FP_HEX];
     bool sdk = muse_link_sdk_token_fp(&sdk_len, sdk_fp);
     if (sdk) {
-        snprintf(buf, sizeof(buf), sdk_fp[0] ? "Set, %u chars\n%s" : "Set, %u chars", sdk_len, sdk_fp);
+        snprintf(buf, sizeof(buf), T(sdk_fp[0] ? "Set, %u chars\n%s" : "Set, %u chars"), sdk_len, sdk_fp);
     }
     if (s_sdk_token_bad_us && esp_timer_get_time() - s_sdk_token_bad_us < 5000000) {
         set_text(s_muse_sdk_token, "Not a token");
@@ -2451,8 +2451,9 @@ static void on_rotation_choice(lv_event_t *e)
     rotation_popup_close();
     static const char *const PHRASES[] = { "held upright", "turned 90\xc2\xb0 clockwise", "turned upside down",
                                            "turned 90\xc2\xb0 counterclockwise" };
-    char prompt[128];
-    snprintf(prompt, sizeof(prompt), "Set up the screen for the watch %s? Confirming restarts the watch.", PHRASES[q]);
+    char prompt[160];
+    snprintf(prompt, sizeof(prompt), T("Set up the screen for the watch %s? Confirming restarts the watch."),
+             T(PHRASES[q]));
     /* A modal over the Display page, freed with it; the dim layer takes every touch outside the card,
      * and the screen's own overlays (the sleep cover, the passcode) stay above it. */
     s_rot_popup = lv_obj_create(s_sleep);
@@ -2688,7 +2689,7 @@ static void build_talk_page(lv_obj_t *tile)
         lv_obj_set_style_text_color(s_talk_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     char text[128];
-    snprintf(text, sizeof(text), "Hold Muse on the screen, or the %s button, to talk.", muse_board->talk_button);
+    snprintf(text, sizeof(text), T("Hold Muse on the screen, or the %s button, to talk."), muse_board->talk_button);
     note(list, text);
     if (muse_board->buzz) {
         s_haptics_sw = switch_row(list, "Vibrate to talk", muse_settings_haptics(), on_haptics_sw);
@@ -3013,7 +3014,7 @@ static void on_power_row(lv_event_t *e)
         return;
     }
     s_power_armed_us = now;
-    set_text(s_home_power, "Tap again");
+    set_text(s_home_power, T("Tap again"));
 }
 
 /* Restart, the same way: the input task ends a call and restarts (muse_input.c). */
@@ -3029,7 +3030,7 @@ static void on_restart_row(lv_event_t *e)
         return;
     }
     s_restart_armed_us = now;
-    set_text(s_home_restart, "Tap again");
+    set_text(s_home_restart, T("Tap again"));
 }
 
 /* ---------- Developer (only in developer mode) ---------- */
@@ -3081,12 +3082,12 @@ static void on_dev_restart(lv_event_t *e)
     (void)e;
     int64_t now = esp_timer_get_time();
     if (s_dev_restart_us && now - s_dev_restart_us < 3000000) {
-        set_text(s_dev_restart_lbl, "Restarting...");
+        set_text(s_dev_restart_lbl, T("Restarting..."));
         muse_settings_ui_restart();
         return;
     }
     s_dev_restart_us = now;
-    set_text(s_dev_restart_lbl, "Tap again to restart");
+    set_text(s_dev_restart_lbl, T("Tap again to restart"));
 }
 
 /* The switch at the top: off leaves for Settings, where the row is gone. */
@@ -3130,7 +3131,7 @@ static void tick_dev(void)
     snprintf(buf, sizeof(buf), "%u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
     set_text(s_dev_heap, buf);
     int64_t up = esp_timer_get_time() / 1000000;
-    snprintf(buf, sizeof(buf), "%d h %02d min", (int)(up / 3600), (int)(up / 60 % 60));
+    snprintf(buf, sizeof(buf), T("%d h %02d min"), (int)(up / 3600), (int)(up / 60 % 60));
     set_text(s_dev_up, buf);
     if (s_dev_restart_us && esp_timer_get_time() - s_dev_restart_us >= 3000000) {
         s_dev_restart_us = 0;
@@ -3267,7 +3268,7 @@ static void build_vib_page(lv_obj_t *tile)
     lv_obj_set_style_pad_row(h, 2, 0);
     mght_actuator_text(&s_vib_caps, buf, sizeof(buf));
     label(h, s_font_label, COLOR_TEXT, buf);
-    snprintf(buf, sizeof(buf), "Shortest pulse %u ms", (unsigned)s_vib_caps.min_on_ms);
+    snprintf(buf, sizeof(buf), T("Shortest pulse %u ms"), (unsigned)s_vib_caps.min_on_ms);
     label(h, s_font_value, COLOR_DIM, buf);
 
     note(list, "Pulses");
@@ -3279,7 +3280,7 @@ static void build_vib_page(lv_obj_t *tile)
             /* Shorter than the actuator renders: drawn dim, played lengthened. */
             lv_obj_set_style_text_color(row_label(s_vib_pulse[i]), lv_color_hex(COLOR_DIM), 0);
             lv_obj_set_style_max_width(v, s_list_w * 2 / 3, 0);
-            snprintf(buf, sizeof(buf), "lengthened to %u ms", (unsigned)mght_pulse_played_ms(&s_vib_caps, VIB_PULSES[i]));
+            snprintf(buf, sizeof(buf), T("lengthened to %u ms"), (unsigned)mght_pulse_played_ms(&s_vib_caps, VIB_PULSES[i]));
             set_text(v, buf);
         }
     }
@@ -3291,7 +3292,7 @@ static void build_vib_page(lv_obj_t *tile)
         uint32_t ms = mght_preset_ms(&s_vib_caps, (uint8_t)p);
         if (p == MGHT_PRESET_RING) {
             s_vib_ring_val = v;
-            snprintf(buf, sizeof(buf), "up to %u s", (unsigned)(ms / 1000));
+            snprintf(buf, sizeof(buf), T("up to %u s"), (unsigned)(ms / 1000));
         } else {
             snprintf(buf, sizeof(buf), "%u ms", (unsigned)ms);
         }
@@ -3334,7 +3335,7 @@ static void tick_vib(void)
         lv_obj_set_style_border_width(ring, ringing ? 2 : 0, 0);
     }
     char buf[24];
-    snprintf(buf, sizeof(buf), "up to %u s", (unsigned)(mght_preset_ms(&s_vib_caps, MGHT_PRESET_RING) / 1000));
+    snprintf(buf, sizeof(buf), T("up to %u s"), (unsigned)(mght_preset_ms(&s_vib_caps, MGHT_PRESET_RING) / 1000));
     set_text(s_vib_ring_val, ringing ? "tap to stop" : buf);
 }
 #else
@@ -3770,7 +3771,7 @@ static void on_tests_img(lv_event_t *e)
     char why[96];
     if (!muse_link_image_ask(why, sizeof(why)) && s_tests_img_note) {
         char line[128];
-        snprintf(line, sizeof(line), "Can't ask: %s.", why);
+        snprintf(line, sizeof(line), T("Can't ask: %s."), why);
         set_text(s_tests_img_note, line);
     }
 }
@@ -3874,19 +3875,19 @@ static void on_about_fw(lv_event_t *e)
     s_fw_taps = s_fw_tap_us && now - s_fw_tap_us < 1500000 ? s_fw_taps + 1 : 1;
     s_fw_tap_us = now;
     if (muse_settings_developer()) {
-        set_text(s_about_note, about_hint());
+        set_text(s_about_note, T(about_hint()));
         return;
     }
     if (s_fw_taps >= DEV_TAPS) {
         muse_settings_set_developer(true);
         sync_dev_row();
         s_fw_taps = 0;
-        set_text(s_about_note, "Developer mode on");
+        set_text(s_about_note, T("Developer mode on"));
         return;
     }
-    char buf[48];
+    char buf[64];
     int left = DEV_TAPS - s_fw_taps;
-    snprintf(buf, sizeof(buf), "%d more tap%s for developer mode", left, left == 1 ? "" : "s");
+    snprintf(buf, sizeof(buf), T(left == 1 ? "%d more tap for developer mode" : "%d more taps for developer mode"), left);
     set_text(s_about_note, buf);
 }
 
@@ -4111,13 +4112,13 @@ static void tick_home(void)
         s_power_armed_us = 0;
     }
     if (s_home_power) {
-        set_text(s_home_power, s_power_armed_us ? "Tap again" : "");
+        set_text(s_home_power, s_power_armed_us ? T("Tap again") : "");
     }
     if (s_restart_armed_us && esp_timer_get_time() - s_restart_armed_us >= 3000000) {
         s_restart_armed_us = 0;
     }
     if (s_home_restart) {
-        set_text(s_home_restart, s_restart_armed_us ? "Tap again" : "");
+        set_text(s_home_restart, s_restart_armed_us ? T("Tap again") : "");
     }
 #if CONFIG_MUSE_VIDEO
     if (s_home_camera) {
@@ -4147,7 +4148,7 @@ static void tick_home(void)
         muse_call_phase_t call = muse_call_phase(&call_s);
         if (call == MUSE_CALL_LIVE) {
             char t[32];
-            snprintf(t, sizeof(t), "End %d:%02d", call_s / 60, call_s % 60);
+            snprintf(t, sizeof(t), T("End %d:%02d"), call_s / 60, call_s % 60);
             set_text(s_home_call, t);
         } else {
             set_text(s_home_call, call != MUSE_CALL_NONE ? "End" : muse_call_available() ? "Start" : "No phone");

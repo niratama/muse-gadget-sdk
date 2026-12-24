@@ -700,6 +700,13 @@ menu "Muse"
             help
                 Also translates the touch boards' settings pages and the
                 latest-reply page.
+
+        config MUSE_UI_LANG_JA
+            bool "Japanese"
+            depends on MUSE_CJK_FONT
+            help
+                Translates status, captions, pairing card, and the touch
+                boards' settings pages using the built-in CJK font.
     endchoice
 
     choice MUSE_JC3248W535_MIC

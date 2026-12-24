@@ -60,7 +60,7 @@ if(NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
     set_property(SOURCE "../../avatar/muse_pixel.c" APPEND PROPERTY COMPILE_DEFINITIONS
                  "MUSE_PIXEL_RING_CACHE=0")
 endif()
-_msw_append_avatar_reg("muse" "Muse" "muse")
+_msw_append_avatar_reg("muse" "Jolly" "muse")
 
 # 2. Local custom avatars in components/muse/avatar/*.c (gitignored).
 file(GLOB _msw_custom_avatars CONFIGURE_DEPENDS "${COMPONENT_DIR}/avatar/*.c")
