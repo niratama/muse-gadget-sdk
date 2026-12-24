@@ -1390,6 +1390,11 @@ static bool update_wifi_nap(TickType_t now, bool paused)
  * click. LONG is supplied by the board only after a validated hold. In a
  * live call a press is volume down instead of sleep (a hold still powers off). */
 static bool s_power_down, s_power_swallow, s_power_call;
+static atomic_bool s_speaker_held, s_speaker_vol_used;
+static bool s_speaker_pending_toggle;
+
+bool muse_input_speaker_held(void) { return atomic_load(&s_speaker_held); }
+void muse_input_speaker_volume_used(void) { atomic_store(&s_speaker_vol_used, true); }
 
 static void power_release(void)
 {
@@ -1463,10 +1468,29 @@ static void dedicated_buttons(unsigned ev)
             muse_call_volume_key(1);   /* in the owner's call: volume up (an unproven one remaps no key) */
 #endif
         } else if (muse_state_mode(NULL) != MUSE_MODE_OFF) {
-            bool on = !muse_settings_speaker_on();
-            muse_settings_set_speaker_on(on);
-            if (muse_state_mode(NULL) == MUSE_MODE_IDLE) {
-                muse_state_set_hint(on ? "Speaker on" : "Speaker off");
+            if (muse_settings_volume_swipe_hold()) {
+                atomic_store(&s_speaker_vol_used, false);
+                atomic_store(&s_speaker_held, true);
+                s_speaker_pending_toggle = true;
+            } else {
+                bool on = !muse_settings_speaker_on();
+                muse_settings_set_speaker_on(on);
+                if (muse_state_mode(NULL) == MUSE_MODE_IDLE) {
+                    muse_state_set_hint(on ? "Speaker on" : "Speaker off");
+                }
+            }
+        }
+    }
+    if (ev & MUSE_BTN_SPEAKER_RELEASE) {
+        atomic_store(&s_speaker_held, false);
+        if (s_speaker_pending_toggle) {
+            s_speaker_pending_toggle = false;
+            if (!atomic_load(&s_speaker_vol_used) && muse_state_mode(NULL) != MUSE_MODE_OFF) {
+                bool on = !muse_settings_speaker_on();
+                muse_settings_set_speaker_on(on);
+                if (muse_state_mode(NULL) == MUSE_MODE_IDLE) {
+                    muse_state_set_hint(on ? "Speaker on" : "Speaker off");
+                }
             }
         }
     }

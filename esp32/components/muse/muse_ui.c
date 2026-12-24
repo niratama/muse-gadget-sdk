@@ -2454,6 +2454,9 @@ static bool volume_swipe_allowed(void)
         s_image_dsc.data || !lv_obj_has_flag(s_pair, LV_OBJ_FLAG_HIDDEN) ||
         !lv_obj_has_flag(s_cover, LV_OBJ_FLAG_HIDDEN) ||
         (s_tv && lv_obj_get_scroll_x(s_tv) != lv_obj_get_x(s_face))) return false;
+    if (muse_board->speaker_button && muse_settings_volume_swipe_hold() && !muse_input_speaker_held()) {
+        return false;
+    }
 #if CONFIG_MUSE_SMALL_FULL_REPLY
     if (s_full_reply) return false;
 #endif
@@ -2563,6 +2566,9 @@ static void on_volume_swipe(lv_event_t *e)
         lv_indev_get_point(lv_indev_active(), &point);
         int old_value = s_volume_swipe.value;
         if (muse_volume_swipe_move(&s_volume_swipe, point.x, point.y)) {
+            if (muse_board->speaker_button && muse_settings_volume_swipe_hold()) {
+                muse_input_speaker_volume_used();
+            }
             s_volume_swiping = true;
             update_tileview_swipe();
             if (old_value != s_volume_swipe.value) muse_audio_set_volume(s_volume_swipe.value);

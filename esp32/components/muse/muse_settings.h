@@ -140,6 +140,9 @@ bool muse_settings_ble_on(void);
 /* StopWatch: false selects realtime PTT; true selects voice notes only. */
 bool muse_settings_voice_notes(void);
 void muse_settings_set_voice_notes(bool on);
+/* Require holding the speaker button while swiping vertically to change volume. */
+bool muse_settings_volume_swipe_hold(void);
+void muse_settings_set_volume_swipe_hold(bool on);
 #if CONFIG_MUSE_WAKEWORD_ENABLE
 bool muse_settings_wakeword_on(void);   /* hands-free listening opt-in; default off */
 int muse_settings_wakeword_mode(void);  /* 0=off, 1=screen on, 2=screen on + USB */

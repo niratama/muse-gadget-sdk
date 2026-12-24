@@ -19,6 +19,7 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
   - 本家の `muse_lang` 基盤に日本語（`MUSE_UI_LANG_JA`）を追加し、ステータス・キャプション・ペアリング・設定画面全体を日本語表示。
 - **その他 StopWatch 向け UI / 管理機能**
   - BMI270 加速度センサーによる自動上下画面回転（**設定 > 画面 > 画面の回転 > 自動 (上下反転)**）。
+  - スピーカーボタン押下中のみ上下フリックで音量を変更する誤操作防止モード（**設定 > サウンド > ボタン押下で音量変更**、単押しでのスピーカー ON/OFF 切替と両立）。
   - Web 設定画面（AP Mode QR / Web QR）、保存済み Wi-Fi 切替、サイドチャット切替、アバター切替（公式アバター表示名 `Jolly` / ID `muse` 互換）、シリアルメモリ計測（`>msw.mem`）。
 
 ## 16 MiB Flash パーティション構成（`esp32/partitions_musestopwatch.csv`）

@@ -82,6 +82,7 @@ static int s_brightness_min = 10;   /* muse_settings_set_brightness_min */
 #endif
 /* StopWatch samples this at the next press, never during an active call. */
 static atomic_bool s_voice_notes;
+static atomic_bool s_volume_swipe_hold;
 #if CONFIG_MUSE_MOTION_GESTURES
 static atomic_bool s_lift_wake, s_face_down_quiet;
 #endif
@@ -218,6 +219,9 @@ esp_err_t muse_settings_init(void)
     load_u8("volume", &s.volume);
     if (nvs_get_u8(s_nvs, "speaker", &b) == ESP_OK) {
         s.speaker_on = b;
+    }
+    if (nvs_get_u8(s_nvs, "vol_hold", &b) == ESP_OK) {
+        atomic_store(&s_volume_swipe_hold, b != 0);
     }
     load_u8("mic_gain", &s.mic_gain);
 #if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && CONFIG_MUSE_REALTIME_VOICE
@@ -458,6 +462,14 @@ void muse_settings_set_voice_notes(bool on)
     atomic_store(&s_voice_notes, on);
     save_u8("voice_notes", on);
     notify(MUSE_SETTING_VOICE_NOTES);
+}
+
+bool muse_settings_volume_swipe_hold(void) { return atomic_load(&s_volume_swipe_hold); }
+
+void muse_settings_set_volume_swipe_hold(bool on)
+{
+    atomic_store(&s_volume_swipe_hold, on);
+    save_u8("vol_hold", on);
 }
 
 #if CONFIG_MUSE_APP_VIEW

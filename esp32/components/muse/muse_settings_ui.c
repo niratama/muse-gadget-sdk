@@ -337,7 +337,7 @@ static lv_obj_t *s_ble_sw, *s_ble_status;
 static lv_obj_t *s_notes_sw;
 #endif
 static lv_obj_t *s_spk_mute;   /* the muted-speaker icon on the Speaker row while speaker_volume is 0 */
-static lv_obj_t *s_spk_sw, *s_vol_val, *s_vol_sl, *s_gain_val, *s_gain_sl, *s_bright_val, *s_bright_sl, *s_mic_bar, *s_mic_val;
+static lv_obj_t *s_spk_sw, *s_vol_hold_sw, *s_vol_val, *s_vol_sl, *s_gain_val, *s_gain_sl, *s_bright_val, *s_bright_sl, *s_mic_bar, *s_mic_val;
 static bool s_vol_live, s_gain_live;   /* a drag set it live and hasn't ended (saved or put back) */
 static lv_obj_t *s_text_val, *s_text_sl;
 
@@ -2126,6 +2126,11 @@ static void on_speaker_sw(lv_event_t *e)
     muse_settings_set_speaker_on(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void on_vol_hold_sw(lv_event_t *e)
+{
+    muse_settings_set_volume_swipe_hold(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 #if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && CONFIG_MUSE_REALTIME_VOICE
 static void on_notes_sw(lv_event_t *e)
 {
@@ -2276,6 +2281,10 @@ static void build_sound_page(lv_obj_t *tile)
         lv_obj_set_flag(s_spk_mute, LV_OBJ_FLAG_HIDDEN,
                         !muse_vol_muted(muse_settings_speaker_on(), muse_settings_volume()));
         s_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(), &s_vol_val, on_volume);
+        if (muse_board->speaker_button) {
+            s_vol_hold_sw = switch_row(list, "Hold speaker for volume", muse_settings_volume_swipe_hold(), on_vol_hold_sw);
+            note(list, "Require holding the speaker button while swiping up or down to change volume.");
+        }
         if (msw_tts_level && msw_tts_set_level) {
             /* museStopWatch: 50-300 % in steps of 10 */
             s_tts_sl = slider(list, "Voice level", 5, 30, msw_tts_level() / 10, &s_tts_val, on_tts_level);
@@ -2326,6 +2335,12 @@ static void tick_sound(void)
     bool on = muse_settings_speaker_on();   /* also toggled from the face, the phone and the console */
     if (s_spk_sw && on != lv_obj_has_state(s_spk_sw, LV_STATE_CHECKED)) {
         lv_obj_set_state(s_spk_sw, LV_STATE_CHECKED, on);
+    }
+    if (s_vol_hold_sw) {
+        bool hold = muse_settings_volume_swipe_hold();
+        if (hold != lv_obj_has_state(s_vol_hold_sw, LV_STATE_CHECKED)) {
+            lv_obj_set_state(s_vol_hold_sw, LV_STATE_CHECKED, hold);
+        }
     }
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     msw_tick_sound_wake();   /* museStopWatch */

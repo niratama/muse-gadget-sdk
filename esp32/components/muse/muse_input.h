@@ -138,6 +138,13 @@ bool muse_input_charged_hold(void);
  * it to link modes (sleep -> ready) without waiting on BLE here. */
 void muse_input_user_touch(void);
 
+/* True while the physical speaker button is held down in speaker-hold volume
+ * swipe mode. muse_input_speaker_volume_used() records that a vertical volume
+ * drag occurred during the current hold so releasing the button does not also
+ * toggle speaker mute. Safe to call from any task (LVGL task). */
+bool muse_input_speaker_held(void);
+void muse_input_speaker_volume_used(void);
+
 /* LVGL microphone press/release edges; handled by the existing input task. */
 void muse_input_touch_talk(bool pressed);
 /* A board's own touch went down (a hold on the face that may talk): where the newest touch-down was last seen up
