@@ -85,7 +85,7 @@ static bool s_started;
  * (see ww_runner.h). Writers: s_enabled and s_disables any task;
  * s_playback, s_ptt_turn and s_pending_* muse_voice; s_applied_* and the
  * rest the wake task. */
-static volatile bool s_enabled;      /* desired listening opt-in */
+static volatile int s_mode;          /* desired muse_wakeword_mode_t */
 /* Disable generation: bumped by every disable. A press carries the value
  * from when its wake was heard, and muse_voice drops the turn once it
  * moves (muse_wakeword_turn_wanted): audio already streamed has left, but
@@ -113,9 +113,38 @@ const char *muse_wakeword_runner_kind(void)
     return "executorch";
 }
 
+static bool should_listen(void)
+{
+    int m = s_mode;
+    if (m == MUSE_WAKE_OFF) {
+        return false;
+    }
+    if (m == MUSE_WAKE_SCREEN) {
+        return !muse_state_asleep();
+    }
+    /* MUSE_WAKE_SCREEN_USB: screen on, or USB powered (never battery + asleep). */
+    return !muse_state_asleep() || !muse_state_on_battery();
+}
+
+static const char *mode_name(int m)
+{
+    return m == MUSE_WAKE_SCREEN ? "screen" : m == MUSE_WAKE_SCREEN_USB ? "usb" : "off";
+}
+
 bool muse_wakeword_enabled(void)
 {
-    return s_started && s_enabled;
+    return s_started && s_mode != MUSE_WAKE_OFF;
+}
+
+int muse_wakeword_mode(void)
+{
+    return s_started ? s_mode : MUSE_WAKE_OFF;
+}
+
+bool muse_wakeword_keeps_awake(void)
+{
+    /* StopWatch 3-mode policy never keeps codecs/CPU awake while asleep on battery. */
+    return false;
 }
 
 bool muse_wakeword_turn_wanted(uint32_t disables)
@@ -127,11 +156,11 @@ bool muse_wakeword_listening(void)
 {
     /* A runner whose model failed to load or run hears nothing:
      * not listening until a reset reloads it. */
-    /* Off as soon as a disable is requested (s_enabled), not only once the
-     * wake task applies it: the wake task applies it before the next chunk,
+    /* Off as soon as a disable is requested (s_mode/should_listen), not only once
+     * the wake task applies it: the wake task applies it before the next chunk,
      * so nothing more is heard, and wakeword.disable's reply and the
      * indicator must not say listening. On only once applied. */
-    return s_started && s_enabled && s_applied_enabled && s_runner_ok && !s_applied_playback &&
+    return s_started && should_listen() && s_applied_enabled && s_runner_ok && !s_applied_playback &&
            !s_applied_ptt_turn && !muse_voice_resting();
 }
 
@@ -204,27 +233,35 @@ void muse_wakeword_set_playback(bool on)
     s_playback = on;   /* applied by the wake task */
 }
 
-void muse_wakeword_set_enabled(bool on)
+void muse_wakeword_set_mode(int mode)
 {
+    if (mode < MUSE_WAKE_OFF || mode > MUSE_WAKE_SCREEN_USB) {
+        mode = MUSE_WAKE_OFF;
+    }
     if (!s_started) {
-        /* Init failed, so nothing listens. Saving "on" would start
+        /* Init failed, so nothing listens. Saving non-off would start
          * listening at a later boot nobody asked for; "off" still saves. */
-        if (!on) {
-            muse_settings_set_wakeword_on(false);
+        if (mode == MUSE_WAKE_OFF) {
+            muse_settings_set_wakeword_mode(MUSE_WAKE_OFF);
         }
         return;
     }
-    muse_settings_set_wakeword_on(on);
+    muse_settings_set_wakeword_mode(mode);
     /* Publish only. The wake task applies the transition, so a
      * redundant enable cannot reset a live session out from under
      * muse_voice (which would orphan the synthetic hold). */
-    s_enabled = on;
-    if (!on) {
+    s_mode = mode;
+    if (mode == MUSE_WAKE_OFF) {
         atomic_fetch_add(&s_disables, 1);
     }
     /* A voice task resting asleep on battery re-checks now rather than at
-     * its 60 s backstop: listening keeps the codecs on. */
+     * its 60 s backstop. */
     muse_state_nudge();
+}
+
+void muse_wakeword_set_enabled(bool on)
+{
+    muse_wakeword_set_mode(on ? MUSE_WAKE_SCREEN_USB : MUSE_WAKE_OFF);
 }
 
 static bool post_ptt(muse_ptt_t type)
@@ -328,8 +365,9 @@ static void tick(const muse_wakeword_input_t *in)
  * those objects are mutated, so no other task can race them. */
 static void apply_requests(void)
 {
-    if (s_enabled != s_applied_enabled) {
-        bool on = s_enabled;
+    bool want = should_listen();
+    if (want != s_applied_enabled) {
+        bool on = want;
         if (on) {
             /* Re-enabled while a disable is still closing a capture:
              * let the core post its up/submit first, then reset. */
@@ -351,7 +389,8 @@ static void apply_requests(void)
         }
         s_applied_enabled = on;
         ww_runner_set_listening(s_runner, on);
-        ESP_LOGI(TAG, "listening %s (runner=%s)", on ? "on" : "off", muse_wakeword_runner_kind());
+        ESP_LOGI(TAG, "listening %s (mode=%s, runner=%s)", on ? "on" : "off",
+                 mode_name(s_mode), muse_wakeword_runner_kind());
     }
     if (s_turn_end_req) {
         s_turn_end_req = false;
@@ -511,7 +550,8 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
         .energy_endpointing = true,
     };
     muse_wakeword_core_init(&s_core, &core_cfg);
-    s_enabled = s_applied_enabled = muse_settings_wakeword_on();
+    s_mode = muse_settings_wakeword_mode();
+    s_applied_enabled = should_listen();
     ww_runner_set_listening(s_runner, s_applied_enabled);
     if (xTaskCreatePinnedToCoreWithCaps(wake_task, "muse_wake", WAKE_TASK_STACK, NULL,
                                         WAKE_TASK_PRIO, NULL, MUSE_AUDIO_CORE,
@@ -531,8 +571,8 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
         return ESP_ERR_NO_MEM;   /* s_started stays false: every hook no-ops */
     }
     s_started = true;
-    ESP_LOGI(TAG, "wake word ready: runner=%s, listening %s", muse_wakeword_runner_kind(),
-             s_enabled ? "on (saved opt-in)" : "off (Settings > Sound or wake.on turns it on)");
+    ESP_LOGI(TAG, "wake word ready: runner=%s, mode=%s, listening %s", muse_wakeword_runner_kind(),
+             mode_name(s_mode), s_applied_enabled ? "on" : "off");
     return ESP_OK;
 }
 
@@ -546,6 +586,7 @@ void muse_wakeword_status(muse_wakeword_status_t *out)
     *out = (muse_wakeword_status_t){
         .enabled = muse_wakeword_enabled(),
         .listening = muse_wakeword_listening(),
+        .mode = muse_wakeword_mode(),
         .runner = muse_wakeword_runner_kind(),
         .state = s_state_snap,
         .wakes = s_stats_snap.wakes,

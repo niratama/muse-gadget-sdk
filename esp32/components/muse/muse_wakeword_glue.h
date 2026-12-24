@@ -41,9 +41,16 @@
  * conditionals and builds without the feature compile no code for it.
  */
 
+typedef enum {
+    MUSE_WAKE_OFF = 0,
+    MUSE_WAKE_SCREEN = 1,       /* while the screen is on */
+    MUSE_WAKE_SCREEN_USB = 2,   /* while the screen is on, or USB powered */
+} muse_wakeword_mode_t;
+
 typedef struct {
     bool enabled;
     bool listening;
+    int mode;    /* muse_wakeword_mode_t */
     const char *runner;
     int state;   /* muse_ww_state_t, kept as int to stay dependency-free */
     uint32_t wakes, cancels, submits, conversions, suppressed_wakes;
@@ -70,6 +77,11 @@ void muse_wakeword_note_ptt(bool down);
  * tick (disabling closes any hands-free capture in progress). */
 void muse_wakeword_set_enabled(bool on);
 bool muse_wakeword_enabled(void);
+void muse_wakeword_set_mode(int mode);
+int muse_wakeword_mode(void);
+/* Whether wake word listening should keep codecs/CPU awake when asleep on battery.
+ * museStopWatch: always false (Screen on / Screen on + USB both rest on battery+asleep). */
+bool muse_wakeword_keeps_awake(void);
 /* Whether a hands-free turn whose press carries `disables` may still go:
  * false once listening was turned off after its wake was heard. */
 bool muse_wakeword_turn_wanted(uint32_t disables);
@@ -122,6 +134,9 @@ static inline void muse_wakeword_on_audio(const int16_t *pcm, size_t frames)
 static inline void muse_wakeword_note_ptt(bool down) { (void)down; }
 static inline void muse_wakeword_set_enabled(bool on) { (void)on; }
 static inline bool muse_wakeword_enabled(void) { return false; }
+static inline void muse_wakeword_set_mode(int mode) { (void)mode; }
+static inline int muse_wakeword_mode(void) { return MUSE_WAKE_OFF; }
+static inline bool muse_wakeword_keeps_awake(void) { return false; }
 static inline bool muse_wakeword_turn_wanted(uint32_t disables) { (void)disables; return false; }
 static inline bool muse_wakeword_listening(void) { return false; }
 static inline void muse_wakeword_set_playback(bool on) { (void)on; }

@@ -3238,7 +3238,7 @@ static void voice_task(void *arg)
              * reads false while resting, and briefly after a reply until the
              * wake task applies playback off. */
             bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback && !clip_queued() &&
-                        !client_playing() && !muse_wakeword_enabled() && !player_ready();
+                        !client_playing() && !muse_wakeword_keeps_awake() && !player_ready();
 #if CONFIG_MUSE_REALTIME_VOICE
             rest = rest && !call_waiting();   /* a call asked for (muse_input_call wakes this wait) starts now */
 #endif

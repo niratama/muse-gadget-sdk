@@ -260,6 +260,11 @@ static void msw_drop_all(lv_obj_t *keep);
 static bool msw_go_back(void);
 static void msw_tick_qr(void);
 static bool msw_saved_gesture(void);
+#if CONFIG_MUSE_WAKEWORD_ENABLE
+static lv_obj_t *s_sound_wake;
+static void msw_on_wake_from_sound(lv_event_t *e);
+static void msw_tick_sound_wake(void);
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
 #endif
@@ -335,9 +340,6 @@ static lv_obj_t *s_spk_mute;   /* the muted-speaker icon on the Speaker row whil
 static lv_obj_t *s_spk_sw, *s_vol_val, *s_vol_sl, *s_gain_val, *s_gain_sl, *s_bright_val, *s_bright_sl, *s_mic_bar, *s_mic_val;
 static bool s_vol_live, s_gain_live;   /* a drag set it live and hasn't ended (saved or put back) */
 static lv_obj_t *s_text_val, *s_text_sl;
-#if CONFIG_MUSE_WAKEWORD_ENABLE
-static lv_obj_t *s_wake_sw;
-#endif
 
 /* Sleep page. */
 /* The timeout choices; 2 min is the desk boards' default (muse_settings.c). */
@@ -2131,15 +2133,6 @@ static void on_notes_sw(lv_event_t *e)
 }
 #endif
 
-#if CONFIG_MUSE_WAKEWORD_ENABLE
-/* The listening opt-in, shared with wake.on and the quick menu, and persisted
- * by muse_wakeword_set_enabled. */
-static void on_wake_sw(lv_event_t *e)
-{
-    muse_wakeword_set_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
-#endif
-
 #if CONFIG_MUSE_PHOTO_NOTES
 static void on_photo_sw(lv_event_t *e)
 {
@@ -2314,8 +2307,8 @@ static void build_sound_page(lv_obj_t *tile)
     }
 
 #if CONFIG_MUSE_WAKEWORD_ENABLE
-    s_wake_sw = switch_row(list, "Wake word", muse_wakeword_enabled(), on_wake_sw);
-    note(list, "Listens for \"Hey Muse\" so you can start a voice note without holding the talk button.");
+    row(list, NULL, "Wake word", &s_sound_wake, msw_on_wake_from_sound, NULL);   /* museStopWatch */
+    note(list, "Listens for \"Hey Muse\" (Off / Screen on / Screen on + USB).");
 #endif
 #if CONFIG_MUSE_PHOTO_NOTES
     switch_row(list, "Photo with voice notes", muse_settings_photo_notes(), on_photo_sw);
@@ -2335,10 +2328,7 @@ static void tick_sound(void)
         lv_obj_set_state(s_spk_sw, LV_STATE_CHECKED, on);
     }
 #if CONFIG_MUSE_WAKEWORD_ENABLE
-    bool wake_on = muse_wakeword_enabled();   /* also toggled by the menu, serial, wakeword.disable */
-    if (s_wake_sw && wake_on != lv_obj_has_state(s_wake_sw, LV_STATE_CHECKED)) {
-        lv_obj_set_state(s_wake_sw, LV_STATE_CHECKED, wake_on);
-    }
+    msw_tick_sound_wake();   /* museStopWatch */
 #endif
     if (s_spk_mute) {   /* muted for as long as it lasts */
         bool muted = muse_vol_muted(on, muse_settings_volume());
@@ -3962,7 +3952,12 @@ static void on_apps_sw(lv_event_t *e)
 
 static void msw_drop_all(lv_obj_t *keep)
 {
-    lv_obj_t **const pages[] = { &s_qr, &s_qr_show, &s_side, &s_msw_avatar };
+    lv_obj_t **const pages[] = {
+        &s_qr, &s_qr_show, &s_side, &s_msw_avatar,
+#if CONFIG_MUSE_WAKEWORD_ENABLE
+        &s_msw_wake,
+#endif
+    };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (*pages[i] && *pages[i] != keep) {
             drop(*pages[i]);
@@ -3976,6 +3971,9 @@ static void build_home(lv_obj_t *tile)
     s_home = page(tile, "Settings", false, &list);
     row(list, LV_SYMBOL_IMAGE, "QR", NULL, on_nav, (void *)&MSW_QR);   /* museStopWatch */
     row(list, LV_SYMBOL_LIST, "Side chat", &s_home_side, msw_on_side_from_home, (void *)&MSW_SIDE);   /* museStopWatch */
+#if CONFIG_MUSE_WAKEWORD_ENABLE
+    icon_row(list, MUSE_ICON_MIC, "Wake word", &s_home_wake, msw_on_wake_from_home, (void *)&MSW_WAKE);   /* museStopWatch */
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     row(list, LV_SYMBOL_EYE_OPEN, "Weather", &s_home_weather, on_nav, (void *)&WEATHER);
     row(list, LV_SYMBOL_POWER, "WeatherXM", &s_home_weatherxm, on_nav, (void *)&WEATHERXM);
@@ -4057,6 +4055,7 @@ static void tick_home(void)
 #endif
     msw_tick_home_avatar();   /* museStopWatch */
     msw_tick_home_side();     /* museStopWatch */
+    msw_tick_home_wake();     /* museStopWatch */
     sync_dev_row();
     muse_wifi_status_t w;
     muse_wifi_status(&w);

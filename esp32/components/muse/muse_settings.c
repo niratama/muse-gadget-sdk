@@ -794,35 +794,54 @@ esp_err_t muse_settings_set_device_token(const char *token, bool append)
 /* The wake word opt-in, kept apart (and last) so builds without the feature
  * compile this file exactly as before. Read from NVS on first use, which is
  * muse_wakeword_init() after muse_settings_init(). Default off: listening is
- * an explicit opt-in. */
-static bool s_wakeword_on, s_wakeword_loaded;
+ * an explicit opt-in.
+ * museStopWatch: 0=off, 1=screen on, 2=screen on + USB (never battery+asleep). */
+static int s_wakeword_mode;
+static bool s_wakeword_loaded;
 
-bool muse_settings_wakeword_on(void)
+int muse_settings_wakeword_mode(void)
 {
     if (!s_wakeword_loaded) {
         uint8_t b = 0;
-        s_wakeword_on = nvs_get_u8(s_nvs, MUSE_SETTINGS_KEY_WAKEWORD, &b) == ESP_OK && b;
+        if (nvs_get_u8(s_nvs, MUSE_SETTINGS_KEY_WAKEWORD, &b) == ESP_OK && b <= 2) {
+            s_wakeword_mode = (int)b;
+        } else {
+            s_wakeword_mode = 0;
+        }
         s_wakeword_loaded = true;
     }
-    return s_wakeword_on;
+    return s_wakeword_mode;
+}
+
+bool muse_settings_wakeword_on(void)
+{
+    return muse_settings_wakeword_mode() != 0;
 }
 
 bool muse_settings_wakeword_saved(void)
 {
     uint8_t v = 0;
-    return s_nvs && nvs_get_u8(s_nvs, MUSE_SETTINGS_KEY_WAKEWORD, &v) == ESP_OK && v;
+    return s_nvs && nvs_get_u8(s_nvs, MUSE_SETTINGS_KEY_WAKEWORD, &v) == ESP_OK && v != 0;
 }
 
-void muse_settings_set_wakeword_on(bool on)
+void muse_settings_set_wakeword_mode(int mode)
 {
-    s_wakeword_on = on;
+    if (mode < 0 || mode > 2) {
+        mode = 0;
+    }
+    s_wakeword_mode = mode;
     s_wakeword_loaded = true;
-    if (on) {
-        save_u8(MUSE_SETTINGS_KEY_WAKEWORD, 1);
+    if (mode) {
+        save_u8(MUSE_SETTINGS_KEY_WAKEWORD, (uint8_t)mode);
     } else {
         erase_key(MUSE_SETTINGS_KEY_WAKEWORD);
     }
     notify(MUSE_SETTING_WAKEWORD);
+}
+
+void muse_settings_set_wakeword_on(bool on)
+{
+    muse_settings_set_wakeword_mode(on ? 2 : 0);
 }
 #endif
 

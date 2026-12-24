@@ -142,6 +142,7 @@ bool muse_settings_voice_notes(void);
 void muse_settings_set_voice_notes(bool on);
 #if CONFIG_MUSE_WAKEWORD_ENABLE
 bool muse_settings_wakeword_on(void);   /* hands-free listening opt-in; default off */
+int muse_settings_wakeword_mode(void);  /* 0=off, 1=screen on, 2=screen on + USB */
 #endif
 /* With CONFIG_MUSE_APP_VIEW, Apps in Settings (off until the person turns
  * them on): whether the gadget runs the apps their Muse makes. Changing it
@@ -227,6 +228,7 @@ void muse_settings_set_wifi_on(bool on);
 void muse_settings_set_ble_on(bool on);
 #if CONFIG_MUSE_WAKEWORD_ENABLE
 void muse_settings_set_wakeword_on(bool on);
+void muse_settings_set_wakeword_mode(int mode);
 /* The wake word setting as saved, read back from flash: what the next boot
  * does (an off that couldn't be saved reads as still on). */
 bool muse_settings_wakeword_saved(void);

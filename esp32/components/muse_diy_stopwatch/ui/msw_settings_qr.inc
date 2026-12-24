@@ -236,6 +236,7 @@ static void msw_build_qr_page(lv_obj_t *tile)
 static const page_t MSW_QR = { &s_qr, msw_build_qr_page, NULL };
 
 #include "msw_avatar_ui.inc"
+#include "msw_wake_ui.inc"
 
 static void msw_tick_qr(void)
 {
@@ -243,6 +244,7 @@ static void msw_tick_qr(void)
         return;
     }
     msw_tick_avatar();
+    msw_tick_wake();
     if (s_current == s_qr_show && s_qr_show) {
         msw_qr_fill();
         return;
@@ -269,6 +271,7 @@ static void msw_forget_page(lv_obj_t *p)
 {
     msw_side_forget(p);
     msw_forget_avatar(p);
+    msw_forget_wake(p);
     if (p == s_wifi) {
         msw_saved_reset();
     }
@@ -287,6 +290,9 @@ static void msw_forget_page(lv_obj_t *p)
 static bool msw_go_back(void)
 {
     if (msw_side_back()) {
+        return true;
+    }
+    if (msw_wake_back()) {
         return true;
     }
     if (s_current == s_qr_show && s_qr_show) {

@@ -141,6 +141,12 @@ static const char *TAG = "muse_chat_session";
 #define MP3_BUF (128 * 1024)
 #define IN_BYTES (MIC_RATE * 2 * 2)        /* 2 s of mic backlog while connecting */
 #define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply */
+#elif CONFIG_MUSE_BOARD_M5STACK_STOPWATCH_FAMILY && CONFIG_MUSE_WAKEWORD_ENABLE
+/* museStopWatch: keep sound.play enabled while freeing 512 KB of PSRAM for
+ * offline note buffering (s_rec, 480 KB) alongside wake word + local TTS. */
+#define MP3_BUF (128 * 1024)
+#define IN_BYTES (MIC_RATE * 2 * 4)        /* 4 s of mic backlog while connecting */
+#define OUT_BYTES (MIC_RATE * 2 * 2)       /* 2 s of decoded reply */
 #else
 #define MP3_BUF (512 * 1024)
 #define IN_BYTES (MIC_RATE * 2 * 8)        /* 8 s of mic backlog while connecting */
