@@ -51,8 +51,8 @@ static void msw_build_wake_page(lv_obj_t *tile)
         lv_obj_set_style_text_color(s_msw_wake_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     msw_jp_note(list, COLOR_DIM,
-                "Screen on: 画面がついている間だけ聞きます。\n"
-                "Screen on + USB: USB 給電中は画面が消えていても聞きます。\n"
+                "画面点灯中のみ: 画面がついている間だけ聞きます。\n"
+                "点灯中 + USB: USB 給電中は画面が消えていても聞きます。\n"
                 "電池で画面が消えている間は聞きません（節電優先）。");
     msw_tick_wake();
 }

@@ -91,7 +91,7 @@ static void msw_qr_fill(void)
             snprintf(text, sizeof(text),
                      "スマホのカメラで読み取ると、本体の Wi-Fi に接続します。\n"
                      "名前: %s\nパスワード: %s\n"
-                     "接続したら Web QR から設定ページを開けます。%s",
+                     "接続したら Web 設定 QR から設定ページを開けます。%s",
                      ssid, pass, n > 0 ? "\n（スマホが接続中）" : "");
         } else {
             msw_qr_set("");
@@ -134,7 +134,7 @@ static void msw_qr_fill(void)
         } else {
             msw_qr_set("");
             snprintf(text, sizeof(text),
-                     "Wi-Fi に接続していません。\n先に Wi-Fi に接続するか、AP Mode QR を使ってください。");
+                     "Wi-Fi に接続していません。\n先に Wi-Fi に接続するか、AP モード QR を使ってください。");
         }
         if (s_qr_switch_btn) {
             if (both) {
@@ -229,8 +229,8 @@ static void msw_build_qr_page(lv_obj_t *tile)
     button(list, "AP Mode off", COLOR_DANGER, msw_on_ap_off, NULL);
     s_qr_ap_off_btn = lv_obj_get_child(list, lv_obj_get_child_count(list) - 1);
     msw_jp_note(list, COLOR_DIM,
-                "AP Mode QR: 本体が Wi-Fi の親機になり、スマホを直接つなぐ QR を出します。\n"
-                "Web QR: スマホのブラウザで設定ページを開く QR を出します。");
+                "AP モード QR: 本体が Wi-Fi の親機になり、スマホを直接つなぐ QR を出します。\n"
+                "Web 設定 QR: スマホのブラウザで設定ページを開く QR を出します。");
 }
 
 static const page_t MSW_QR = { &s_qr, msw_build_qr_page, NULL };

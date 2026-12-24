@@ -241,8 +241,8 @@ static void msw_build_side_page(lv_obj_t *tile)
     s_side_new_btn = button(list, LV_SYMBOL_PLUS "  Add side chat", COLOR_TEXT, msw_side_on_new, NULL);
     s_side_state = note(list, "");
     note(list, "サイドチャットは、メインとは別の会話です。選んだ会話に話しかけ、返事もその会話から来ます。"
-               "Refresh list を押すと Muse からサイドチャット一覧を自動取得して更新します（32 件まで）。"
-               "Add side chat で ID を空欄のまま決定すると新しく作り、最初に話しかけたときに Muse 側で始まります。"
+               "「一覧を更新」を押すと Muse からサイドチャット一覧を自動取得して更新します（32 件まで）。"
+               "「サイドチャットを追加」で ID を空欄のまま決定すると新しく作り、最初に話しかけたときに Muse 側で始まります。"
                "左にスワイプか長押しで一覧から削除できます。Muse 側の会話は消えません。");
 }
 
