@@ -27,11 +27,13 @@ Upstream / referenced repositories
    - Default Japanese speaker weights (`model.safetensors`) and distilled
      decoder (`ailog-distill.bin`, phase noise depth 0.85).
 
-4. ayutaz/sanoTTS-jp (MIT / BSD-3-Clause Open JTalk & naist-jdic)
-   https://github.com/ayutaz/sanoTTS-jp
-   - Reuses the on-device pruned Open JTalk / naist-jdic G2P frontend
-     (`sano_dict`) instead of chibi-yomi; `chibi_map_saan_ids()` converts its
-     phoneme and accent tokens into chibi-tts format.
+4. sizumita/lexibit-yomi (Apache-2.0 / CC BY-SA 4.0) & simulacra-inc/chibi-yomi (Apache-2.0)
+   https://github.com/sizumita/lexibit-yomi
+   https://github.com/simulacra-inc/chibi-yomi
+   - Native flash-mmap `LexiBit-Yomi Fast` (`lexibit_data`) + `msw_en_words`
+     G2P frontend converts Japanese/English text directly into chibi-tts
+     phoneme and pitch IDs. (Audio ring integration retains `saan_pcm.c`
+     from `ayutaz/sanoTTS-jp`.)
 
 Modifications for M5Stack StopWatch
 -----------------------------------

@@ -4,10 +4,12 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 
 ## 主な追加・変更機能
 
-- **ローカル日本語音声合成（`chibi-tts` 蒸留版 / `sanoTTS-jp`）**
-  - 既定エンジンは 24 kHz 蒸留版 `chibi-tts`（既定話者 `yamato`、`ailog` 等へパーティション書換のみで切替可。16 kHz へ 3:2 リサンプリングして逐次再生）。
-  - 形態素解析・アクセント推定（G2P）は `sanoTTS-jp` の軽量 OpenJTalk 辞書（`sano_dict`）を共用。
-  - `sanoTTS-jp` も同一フラッシュ上に共存しており、シリアルから `>msw.tts.cfg engine=sano` / `engine=chibi` で切り替え可能。
+- **ローカル日本語音声合成（`LexiBit-Yomi Fast` + `chibi-tts` 蒸留版）**
+  - テキスト正規化・形態素解析・読み／アクセント推定（G2P）は、Flash-mmap ネイティブ C++ 移植版 **LexiBit-Yomi Fast**（`LBQ9` 量子化モデル 653.9 KiB + 圧縮 LOUDS 辞書 63,954 語 / 83,859 レコード + ESP32-S3 PIE INT8 SIMD 動的タイリング推論、G2P 約 112 ms・Scalar F32 比 約 5.9 倍高速化）を実行。
+  - 英語語彙フォールバックとして `simulacra-inc/chibi-yomi`（Apache-2.0）由来の `msw_en_words`（8,932 語、`.rodata` 75.2 KiB）を統合し、ハイフン語・複合語・CamelCase・2〜3 文字大文字略語（`Wi-Fi` / `StopWatch` / `AI` / `USB` 等）を自然なカタカナ読みへ変換。
+  - LexiBit の一時コンテナは全て PSRAM（`PsramAlloc`）へ配置し、内部 SRAM スパイクをゼロ化。長文は読点での先読み分割（`SAY_SOFT_SPLIT_CHARS`）および Markdown 記法（コードブロック・リンク・箇条書き等）のクリーンアップを行ってから合成。
+  - 音声合成バックエンドは 24 kHz 蒸留版 `chibi-tts`（既定話者 `yamato`、`ailog` 等へ `chibi_model` パーティション書換のみで切替可。16 kHz へ 3:2 リサンプリングして逐次再生）。
+  - シリアルコンソールから `>msw.yomi <text>`（G2P 読み・アクセント確認）、`>msw.tts <text>` / `>msw.say <text>`（ローカル読み上げ）、`>msw.tts.cfg int8=0|1`（PIE INT8 / Scalar F32 切替）などを実行可能。
 - **Muse ライブ音声通話（`CONFIG_MUSE_REALTIME_VOICE=y`）**
   - 本家のリアルタイム音声通話を有効化（**設定 > サウンド > ボイスノート優先** で従来のボイスノート＋ローカル読み上げへ切替可）。
 - **ウェイクワード（`CONFIG_MUSE_WAKEWORD_ENABLE=y` / ExecuTorch `"ねぇ、ごま"` & `"Hey Muse"` 実行時切替）**
@@ -31,9 +33,8 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 | パーティション | Offset | Size | 用途 |
 |---|---:|---:|---|
 | `ota_0` / `ota_1` | `0x020000` / `0x420000` | 4 MiB × 2 | デュアル OTA アプリスロット |
-| `sano_model` | `0x830000` | 640 KiB | `sanoTTS-jp` 音声モデル（`voice-v4-int8.bin`） |
-| `sano_dict` | `0x8D0000` | 960 KiB | OpenJTalk 辞書（`k1-dict-44000-2mb.bin`、`chibi`/`sano` 共用） |
-| `chibi_model` | `0x9C0000` | 2.25 MiB | `chibi-tts` 蒸留専用モデル（`chibi-yamato-distill.bin`, `CHB1` 形式） |
+| `lexibit_data` | `0x830000` | 1,728 KiB | `LexiBit-Yomi Fast` コンテナ（`lexibit-fast-msw.bin`, `LXB1` 形式：量子化モデル・静的テーブル・63,954 語 LOUDS 辞書） |
+| `chibi_model` | `0x9E0000` | 2,176 KiB | `chibi-tts` 蒸留専用モデル（`chibi-yamato-distill.bin`, `CHB1` 形式） |
 | `msw_font` | `0xC00000` | 4 MiB | Noto Sans JP 16/20/24 px ビットマップ（`muse_font_cjk_noto_jp.bin`） |
 
 ※モデルバイナリの準備手順は [`sanotts/model/README.md`](sanotts/model/README.md) を参照してください。
@@ -44,7 +45,9 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 |---|---|---|---|
 | **Muse Gadgets SDK** | https://github.com/meta/muse-gadget-sdk | Apache-2.0 | 本家ファームウェア・プロトコル・UI・ライブ音声通話基盤 |
 | **museStopWatch** | https://github.com/haiatto/museStopWatch | Apache-2.0 | StopWatch 向けカスタマイズ基盤（日本語 UI・Web 設定・サイドチャット・`sanoTTS-jp` 統合） |
-| **sanoTTS-jp** | https://github.com/ayutaz/sanoTTS-jp | MIT（コード）/ 独自モデル規約（`sanotts/upstream/LICENSE-MODEL.md`） | ローカル日本語 TTS（`sanoTTS-jp`）および組込み OpenJTalk / `naist-jdic` 軽量辞書フロントエンド（`sano_dict`） |
+| **LexiBit-Yomi** | https://github.com/sizumita/lexibit-yomi<br>https://huggingface.co/sizumita/lexibit-yomi | Apache-2.0（コード）<br>CC BY-SA 4.0（モデル・辞書） | 日本語 G2P（形態素解析・読み・アクセント推定）ネイティブ C++ 移植元（`lexibit-yomi-fast.lbq` / `dictionary.lyx` / `runtime/`） |
+| **chibi-yomi** | https://github.com/simulacra-inc/chibi-yomi | Apache-2.0 | 英単語→カタカナ読み辞書 `msw_en_words`（8,932 語、`words.tsv` 由来） |
+| **sanoTTS-jp** | https://github.com/ayutaz/sanoTTS-jp | MIT（コード） | 音声再生リング連携（`saan_pcm.c`）および初期ローカル TTS 統合時の参考実装（現行ビルドの G2P・TTS は `LexiBit-Yomi Fast` + `chibi-tts` へ移行済み） |
 | **chibi-tts / chibi-runtime** | https://github.com/simulacra-inc/chibi-tts<br>https://github.com/simulacra-inc/chibi-runtime | Apache-2.0 (Copyright 2026 Sakasegawa) | `chibi-tts` モデル構造・音素/ピッチ仕様・ソースフィルタ合成アルゴリズム |
 | **chibi-tts-esp32** | https://github.com/Corvelis/chibi-tts-esp32 | Apache-2.0 | ESP32-S3 向け C++17 W8A8/PIE SIMD 推論カーネル、5-bit 量子化、小型蒸留デコーダー・ピッチ補正構造、起動時 SIMD セルフテスト（`checkSimd`）、8 サンプル漸化式ボコーダ最適化 |
 | **chibi-tts-ailog** | https://huggingface.co/AILogDev/chibi-tts-ailog | Apache-2.0 | 配布済み蒸留日本語話者モデル（`ailog-distill.bin`、差替対応） |
@@ -54,6 +57,8 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
 各コンポーネントの詳細は以下も参照してください。
 
 - [`docs/custom_wakeword_guide.md`](docs/custom_wakeword_guide.md)
+- [`sanotts/lexibit/NOTICE-lexibit.txt`](sanotts/lexibit/NOTICE-lexibit.txt)
+- [`sanotts/en_words/NOTICE-en-words.txt`](sanotts/en_words/NOTICE-en-words.txt)
 - [`sanotts/chibi/NOTICE-chibi.txt`](sanotts/chibi/NOTICE-chibi.txt)
 - [`sanotts/model/README.md`](sanotts/model/README.md)
 - [`sanotts/upstream/NOTICE.md`](sanotts/upstream/NOTICE.md)

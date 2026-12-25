@@ -1,8 +1,7 @@
 # TTS models and LexiBit-Yomi frontend data (not in git)
 
-On `exp/lexibit-yomi`, the firmware flashes two binary files from this folder
-into their own partitions (see `../CMakeLists.txt` and
-`esp32/partitions_musestopwatch.csv`):
+The firmware flashes two binary files from this folder into their own partitions
+(see `../CMakeLists.txt` and `esp32/partitions_musestopwatch.csv`):
 
 1. **`lexibit-fast-msw.bin`** (1,769,472 bytes) → `lexibit_data` (`0x830000`, 1,728 KiB)
 2. **`chibi-yamato-distill.bin`** (2,210,368 bytes) → `chibi_model` (`0x9E0000`, 2,176 KiB)
