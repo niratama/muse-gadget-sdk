@@ -182,6 +182,8 @@ void add_row_scaled(const TensorView &t, size_t row, float weight, float *dst)
 }
 
 // Linear: Y[m, out] = X[m, in] @ W[out, in]^T + bias[out]
+// Tiled across up to 8 input rows at once so each Q4/Q8 weight block is read
+// from flash-mmap and unpacked ONCE per tile instead of `m` times.
 void linear_apply(const TensorView &w, const TensorView *bias,
                   const float *x, size_t m, float *y, bool use_int8)
 {
@@ -198,58 +200,85 @@ void linear_apply(const TensorView &w, const TensorView *bias,
         memset(bias_buf, 0, out_dim * sizeof(float));
     }
 
-    // Use dynamic per-row int8 activation quantization + PIE SIMD when
+    // Use dynamic per-group int8 activation quantization + PIE SIMD when
     // enabled and in_dim is a multiple of 32 (every big GEMM in LBQ9!).
     if (use_int8 && (in_dim % 32u == 0) && (grp == 64u || grp == 32u) && in_dim <= 512u) {
-        alignas(16) int8_t xq[512];
+        constexpr size_t kMaxTile = 8;
+        const size_t max_b = (in_dim <= 256u) ? kMaxTile : 4u;
+        alignas(16) int8_t xq_buf[2048]; // >= max_b * in_dim (8*256 or 4*512)
         alignas(16) int8_t wbuf[64];
-        float x_scales[16]; // per-group activation scale for maximum accuracy!
-        for (size_t r = 0; r < m; r++) {
-            const float *xr = x + r * in_dim;
-            for (size_t g = 0; g < gpr; g++) {
-                const float *xg = xr + g * grp;
-                float mx = 0.0f;
-                for (size_t i = 0; i < grp; i++) {
-                    float a = xg[i] < 0 ? -xg[i] : xg[i];
-                    if (a > mx) mx = a;
-                }
-                float xsc = mx > 1e-12f ? (mx / 127.0f) : 1.0f;
-                float inv = mx > 1e-12f ? (127.0f / mx) : 0.0f;
-                x_scales[g] = xsc;
-                int8_t *dst = xq + g * grp;
-                for (size_t i = 0; i < grp; i++) {
-                    int q = nearest_i(xg[i] * inv);
-                    if (q > 127) q = 127;
-                    if (q < -127) q = -127;
-                    dst[i] = int8_t(q);
+        float x_scales[kMaxTile][16];
+
+        for (size_t r0 = 0; r0 < m; r0 += max_b) {
+            const size_t nb = std::min(max_b, m - r0);
+            // Quantize all `nb` rows in this tile once.
+            for (size_t b = 0; b < nb; b++) {
+                const float *xr = x + (r0 + b) * in_dim;
+                int8_t *xqb = xq_buf + b * in_dim;
+                for (size_t g = 0; g < gpr; g++) {
+                    const float *xg = xr + g * grp;
+                    float mx = 0.0f;
+                    for (size_t i = 0; i < grp; i++) {
+                        float a = xg[i] < 0 ? -xg[i] : xg[i];
+                        if (a > mx) mx = a;
+                    }
+                    float xsc = mx > 1e-12f ? (mx / 127.0f) : 1.0f;
+                    float inv = mx > 1e-12f ? (127.0f / mx) : 0.0f;
+                    x_scales[b][g] = xsc;
+                    int8_t *dst = xqb + g * grp;
+                    for (size_t i = 0; i < grp; i++) {
+                        int q = nearest_i(xg[i] * inv);
+                        if (q > 127) q = 127;
+                        if (q < -127) q = -127;
+                        dst[i] = int8_t(q);
+                    }
                 }
             }
-            float *yr = y + r * out_dim;
+
+            // Stream weights once per tile, reusing each unpacked weight block across `nb` rows.
             for (size_t o = 0; o < out_dim; o++) {
                 const uint16_t *sc_row = w.scales + o * gpr;
                 const uint8_t *dat_row = w.data + o * w.row_bytes;
-                float acc = bias_buf[o];
+                float acc[kMaxTile];
+                const float b0 = bias_buf[o];
+                for (size_t b = 0; b < nb; b++) acc[b] = b0;
+
                 if (q4) {
                     // grp == 64 always for q4
                     for (size_t g = 0; g < gpr; g++) {
                         unpack_q4_64(dat_row + g * 32u, wbuf);
-                        int d = dot_s8<64>(xq + g * 64u, wbuf);
-                        acc += float(d) * (fp16_to_f32(sc_row[g]) * x_scales[g]);
+                        const float wsc = fp16_to_f32(sc_row[g]);
+                        const size_t goff = g * 64u;
+                        for (size_t b = 0; b < nb; b++) {
+                            int d = dot_s8<64>(xq_buf + b * in_dim + goff, wbuf);
+                            acc[b] += float(d) * (wsc * x_scales[b][g]);
+                        }
                     }
                 } else if (grp == 64u) {
-                    const int8_t *wr = reinterpret_cast<const int8_t *>(dat_row);
                     for (size_t g = 0; g < gpr; g++) {
-                        int d = dot_s8<64>(xq + g * 64u, wr + g * 64u);
-                        acc += float(d) * (fp16_to_f32(sc_row[g]) * x_scales[g]);
+                        memcpy(wbuf, dat_row + g * 64u, 64u);
+                        const float wsc = fp16_to_f32(sc_row[g]);
+                        const size_t goff = g * 64u;
+                        for (size_t b = 0; b < nb; b++) {
+                            int d = dot_s8<64>(xq_buf + b * in_dim + goff, wbuf);
+                            acc[b] += float(d) * (wsc * x_scales[b][g]);
+                        }
                     }
                 } else {
-                    const int8_t *wr = reinterpret_cast<const int8_t *>(dat_row);
                     for (size_t g = 0; g < gpr; g++) {
-                        int d = dot_s8<32>(xq + g * 32u, wr + g * 32u);
-                        acc += float(d) * (fp16_to_f32(sc_row[g]) * x_scales[g]);
+                        memcpy(wbuf, dat_row + g * 32u, 32u);
+                        const float wsc = fp16_to_f32(sc_row[g]);
+                        const size_t goff = g * 32u;
+                        for (size_t b = 0; b < nb; b++) {
+                            int d = dot_s8<32>(xq_buf + b * in_dim + goff, wbuf);
+                            acc[b] += float(d) * (wsc * x_scales[b][g]);
+                        }
                     }
                 }
-                yr[o] = acc;
+
+                for (size_t b = 0; b < nb; b++) {
+                    y[(r0 + b) * out_dim + o] = acc[b];
+                }
             }
         }
         return;
@@ -312,7 +341,21 @@ void layer_norm(const float *x, size_t m, size_t d,
     }
 }
 
-inline float silu_f(float x) { return x / (1.0f + expf(-x)); }
+inline float fast_exp_neg(float x)
+{
+    // Fast exp(-x) clamped to [-80, 80] (matches chibi_tts.cpp fastExp).
+    float z = -x;
+    if (z < -80.0f) return 0.0f;
+    if (z > 80.0f) z = 80.0f;
+    int n = nearest_i(z * 1.44269504f);
+    float r = z - float(n) * 0.69314718f;
+    uint32_t u = uint32_t(n + 127) << 23;
+    float scale;
+    memcpy(&scale, &u, 4);
+    return scale * (1.0f + r * (1.0f + r * (0.5f + r * (0.16666667f + r * (0.04166667f + 0.00833333f * r)))));
+}
+
+inline float silu_f(float x) { return x / (1.0f + fast_exp_neg(x)); }
 
 struct BumpArena {
     uint8_t *base = nullptr;
