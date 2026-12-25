@@ -87,7 +87,7 @@ char32_t unvoice_kana(char32_t c)
     }
 }
 
-Entry make_entry(uint32_t start, uint32_t end, std::string reading, uint16_t accent = 0)
+Entry make_entry(uint32_t start, uint32_t end, Str reading, uint16_t accent = 0)
 {
     Entry e;
     e.start = start;
@@ -97,10 +97,10 @@ Entry make_entry(uint32_t start, uint32_t end, std::string reading, uint16_t acc
     return e;
 }
 
-std::string fallback_reading(char32_t c, const LexiconView &lex, const VocabView &v)
+Str fallback_reading(char32_t c, const LexiconView &lex, const VocabView &v)
 {
     char32_t nc = normalize_variant(c);
-    std::string k = lex.base_reading(c);
+    Str k = lex.base_reading(c);
     if (!k.empty()) return k;
     if (nc != c) {
         k = lex.base_reading(nc);
@@ -121,13 +121,13 @@ std::string fallback_reading(char32_t c, const LexiconView &lex, const VocabView
     return {};
 }
 
-bool ends_with(const std::string &s, const char *suf)
+bool ends_with(const Str &s, const char *suf)
 {
     size_t n = strlen(suf);
     return s.size() >= n && memcmp(s.data() + s.size() - n, suf, n) == 0;
 }
 
-bool romaji_convert(const char32_t *word, size_t n, std::string &kana)
+bool romaji_convert(const char32_t *word, size_t n, Str &kana)
 {
     if (n < 5 || n > 64)
         return false;
@@ -138,7 +138,7 @@ bool romaji_convert(const char32_t *word, size_t n, std::string &kana)
     }
     if (!tail_lower && !all_upper)
         return false;
-    std::string lower;
+    Str lower;
     lower.reserve(n);
     for (size_t i = 0; i < n; i++)
         lower.push_back(char(ascii_to_lower(word[i])));
@@ -187,11 +187,11 @@ bool romaji_convert(const char32_t *word, size_t n, std::string &kana)
 }
 
 bool latin_parts(const char32_t *word, size_t n, uint32_t base_off,
-                 std::vector<std::vector<Entry>> &hits, const LexiconView &lex)
+                 Vec<Vec<Entry>> &hits, const LexiconView &lex)
 {
     if (n < 5 || n > 256)
         return false;
-    std::vector<char32_t> lower(n);
+    Vec<char32_t> lower(n);
     bool fold = false, caps = true;
     for (size_t i = 0; i < n; i++) {
         lower[i] = ascii_to_lower(word[i]);
@@ -199,20 +199,20 @@ bool latin_parts(const char32_t *word, size_t n, uint32_t base_off,
         if (!is_ascii_upper(word[i])) caps = false;
     }
     size_t limit = n;
-    std::vector<size_t> lengths(n + 1, n + 1);
+    Vec<size_t> lengths(n + 1, n + 1);
     lengths[n] = 0;
-    std::vector<std::vector<Entry>> choices(n);
+    Vec<Vec<Entry>> choices(n);
 
     for (size_t ii = n; ii-- > 0;) {
         bool boundary = (ii == 0) ||
                         (is_ascii_upper(word[ii]) &&
                          (is_ascii_lower(word[ii - 1]) || (ii + 1 < n && is_ascii_lower(word[ii + 1]))));
-        std::vector<Entry> folded;
+        Vec<Entry> folded;
         if (fold)
             lex.matches(lower.data(), n, ii, folded);
         size_t best_len = n + 1, best_rem = 0;
         bool best_folded = false;
-        auto consider = [&](bool is_folded, const std::vector<Entry> &group, uint32_t off_adjust) {
+        auto consider = [&](bool is_folded, const Vec<Entry> &group, uint32_t off_adjust) {
             for (const auto &e : group) {
                 size_t sz = e.end - e.start;
                 size_t j = ii + sz;
@@ -287,13 +287,13 @@ const char *const *en_cv(const char *onset)
     return empty;
 }
 
-uint16_t loanword_accent(const std::string &reading)
+uint16_t loanword_accent(const Str &reading)
 {
-    std::vector<std::string> units;
+    Vec<Str> units;
     split_moras(reading, units);
     size_t n = units.size();
     if (n < 2) return 0;
-    auto is_sp = [](const std::string &u) { return u == "ン" || u == "ッ" || u == "ー"; };
+    auto is_sp = [](const Str &u) { return u == "ン" || u == "ッ" || u == "ー"; };
     size_t k = (n == 2) ? 1 : (n - 2);
     while (k > 1 && (is_sp(units[k - 1]) || units[k - 1] == "イ" || units[k - 1] == "ウ"))
         k--;
@@ -301,7 +301,7 @@ uint16_t loanword_accent(const std::string &reading)
     return uint16_t(k);
 }
 
-bool english_g2p(const char32_t *word, size_t n, std::string &res)
+bool english_g2p(const char32_t *word, size_t n, Str &res)
 {
     if (n < 4 || n > 40) return false;
     bool lower_ok = true, title_ok = is_ascii_upper(word[0]);
@@ -313,7 +313,7 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
     }
     if (!lower_ok && !title_ok) return false;
 
-    std::string s(n, '\0');
+    Str s(n, '\0');
     auto is_v = [](char b) { return b=='a'||b=='e'||b=='i'||b=='o'||b=='u'||b=='y'; };
     bool has_v = false, has_c = false;
     for (size_t i = 0; i < n; i++) {
@@ -341,7 +341,7 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
         {"ism","イズム"},{"ist","イスト"},{"ity","イティ"},{"ive","イブ"},
         {"ous","アス"},{"ful","フル"},{"ing","イング"},{"ght","イト"},
     };
-    auto ends_sp = [](const std::string &b) {
+    auto ends_sp = [](const Str &b) {
         return ends_with(b, "ー") || ends_with(b, "ン") || ends_with(b, "ッ");
     };
     auto rem_starts = [&](size_t i, const char *p) {
@@ -349,7 +349,7 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
         return i + l <= n && memcmp(s.data() + i, p, l) == 0;
     };
 
-    std::string out;
+    Str out;
     size_t i = 0;
     while (i < n) {
         if (i >= 2) {
@@ -475,7 +475,7 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
         size_t before = out.size();
         out += row[vi];
         out += tail;
-        std::string chunk = out.substr(before);
+        Str chunk = out.substr(before);
         bool chunk_sp = ends_sp(chunk);
         i += step;
         if (step == 1 && tail[0] == '\0' && i == n - 1 && (s[i]=='p'||s[i]=='t'||s[i]=='k') && !chunk_sp)
@@ -496,7 +496,7 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
     return !res.empty();
 }
 
-bool lookup_en_words_u32(const char32_t *w, size_t n, std::string &out)
+bool lookup_en_words_u32(const char32_t *w, size_t n, Str &out)
 {
     if (n < 2 || n > 63) return false;
     char low[64];
@@ -517,7 +517,7 @@ bool lookup_en_words_u32(const char32_t *w, size_t n, std::string &out)
 }
 
 bool en_camelcase_parts(const char32_t *word, size_t n, uint32_t base_off,
-                        std::vector<std::vector<Entry>> &hits, const LexiconView &lex)
+                        Vec<Vec<Entry>> &hits, const LexiconView &lex)
 {
     if (n < 5 || n > 63) return false;
     size_t cuts[13];
@@ -532,23 +532,23 @@ bool en_camelcase_parts(const char32_t *word, size_t n, uint32_t base_off,
     if (nseg < 2) return false;
     cuts[nseg] = n;
 
-    struct Part { size_t s, e; std::string kana; uint16_t acc; };
-    std::vector<Part> parts;
+    struct Part { size_t s, e; Str kana; uint16_t acc; };
+    Vec<Part> parts;
     for (int a = 0; a < nseg;) {
         bool matched = false;
         for (int b = nseg; b > a; b--) {
             if (a == 0 && b == nseg) continue;
             size_t ps = cuts[a], pe = cuts[b], pl = pe - ps;
-            std::string rd;
+            Str rd;
             if (lookup_en_words_u32(word + ps, pl, rd)) {
                 parts.push_back({ps, pe, std::move(rd), loanword_accent(rd)});
                 a = b;
                 matched = true;
                 break;
             }
-            std::vector<char32_t> low(pl);
+            Vec<char32_t> low(pl);
             for (size_t k = 0; k < pl; k++) low[k] = ascii_to_lower(word[ps + k]);
-            std::vector<Entry> lm;
+            Vec<Entry> lm;
             lex.matches(low.data(), pl, 0, lm);
             for (const auto &e : lm) {
                 if ((e.end - e.start) == pl) {
@@ -571,7 +571,7 @@ bool en_camelcase_parts(const char32_t *word, size_t n, uint32_t base_off,
     return true;
 }
 
-void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entry>> &hits, const LexiconView &lex)
+void latin_words(const Vec<char32_t> &text, Vec<Vec<Entry>> &hits, const LexiconView &lex)
 {
     size_t start = 0;
     while (start < text.size()) {
@@ -597,14 +597,14 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
                 seg_s[nseg] = ss; seg_e[nseg] = se; nseg++;
                 hend = se;
             }
-            std::string hkana;
+            Str hkana;
             if (lookup_en_words_u32(text.data() + start, hend - start, hkana)) {
                 for (size_t k = start; k < hend; k++) hits[k].clear();
                 hits[start] = {make_entry(uint32_t(start), uint32_t(hend), std::move(hkana), loanword_accent(hkana))};
                 start = hend;
                 continue;
             }
-            std::string part_k[8];
+            Str part_k[8];
             bool all_ok = (nseg >= 2);
             for (int si = 0; si < nseg && all_ok; si++) {
                 if (!lookup_en_words_u32(text.data() + seg_s[si], seg_e[si] - seg_s[si], part_k[si]))
@@ -631,10 +631,10 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
             while (mend < text.size() && (is_ascii_alpha(text[mend]) || text[mend] == U' '))
                 mend++;
             if (mend > end + 1) {
-                std::vector<char32_t> span_low(mend - start);
+                Vec<char32_t> span_low(mend - start);
                 for (size_t k = 0; k < mend - start; k++)
                     span_low[k] = ascii_to_lower(text[start + k]);
-                std::vector<Entry> mm;
+                Vec<Entry> mm;
                 lex.matches(span_low.data(), span_low.size(), 0, mm);
                 size_t best_len = 0;
                 for (const auto &e : mm) {
@@ -648,7 +648,7 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
                     }
                 }
                 if (best_len > 0) {
-                    std::vector<Entry> chosen;
+                    Vec<Entry> chosen;
                     for (auto &e : mm) {
                         if ((e.end - e.start) == best_len) {
                             e.start = uint32_t(start);
@@ -672,7 +672,7 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
                 }
                 bool ph_hit = false;
                 for (int k = nw; k >= 2; k--) {
-                    std::string pkana;
+                    Str pkana;
                     if (lookup_en_words_u32(text.data() + start, w_ends[k - 1] - start, pkana)) {
                         for (size_t j = start; j < w_ends[k - 1]; j++) hits[j].clear();
                         uint16_t acc = loanword_accent(pkana);
@@ -686,7 +686,7 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
             }
         }
 
-        std::vector<Entry> group;
+        Vec<Entry> group;
         for (const auto &e : hits[start]) {
             size_t sz = e.end - e.start;
             if (sz >= wlen) group.push_back(e);
@@ -707,9 +707,9 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
             bool has_up = false;
             for (size_t k = 0; k < wlen; k++) if (is_ascii_upper(word[k])) { has_up = true; break; }
             if (has_up) {
-                std::vector<char32_t> low(wlen);
+                Vec<char32_t> low(wlen);
                 for (size_t k = 0; k < wlen; k++) low[k] = ascii_to_lower(word[k]);
-                std::vector<Entry> lm;
+                Vec<Entry> lm;
                 lex.matches(low.data(), wlen, 0, lm);
                 for (auto &e : lm) {
                     if ((e.end - e.start) == wlen) {
@@ -721,7 +721,7 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
             }
         }
         if (group.empty()) {
-            std::string ekana;
+            Str ekana;
             if (lookup_en_words_u32(word, wlen, ekana)) {
                 uint16_t acc = loanword_accent(ekana);
                 group.push_back(make_entry(uint32_t(start), uint32_t(end), std::move(ekana), acc));
@@ -731,7 +731,7 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
             hits[start] = std::move(group);
         } else if (!latin_parts(word, wlen, uint32_t(start), hits, lex) &&
                    !en_camelcase_parts(word, wlen, uint32_t(start), hits, lex)) {
-            std::string rd;
+            Str rd;
             if (romaji_convert(word, wlen, rd)) {
                 hits[start] = {make_entry(uint32_t(start), uint32_t(end), std::move(rd))};
             } else if (english_g2p(word, wlen, rd)) {
@@ -759,7 +759,7 @@ uint8_t arc_class(const Arc &a)
     return 1;
 }
 
-void insert_state(std::vector<std::pair<uint8_t, int64_t>> &st, uint8_t key, int64_t val)
+void insert_state(Vec<std::pair<uint8_t, int64_t>> &st, uint8_t key, int64_t val)
 {
     for (auto &p : st) {
         if (p.first == key) {
@@ -770,15 +770,15 @@ void insert_state(std::vector<std::pair<uint8_t, int64_t>> &st, uint8_t key, int
     st.push_back({key, val});
 }
 
-void apply_connections(std::vector<std::vector<Arc>> &rows, const int8_t *matrix)
+void apply_connections(Vec<Vec<Arc>> &rows, const int8_t *matrix)
 {
     size_t n = rows.size() - 1;
     auto mcost = [&](uint8_t i, uint8_t j) -> int64_t {
         return int64_t(matrix[size_t(i) * 256u + size_t(j)]) * 128LL;
     };
-    std::vector<std::vector<std::pair<uint8_t, int64_t>>> states(n + 1);
+    Vec<Vec<std::pair<uint8_t, int64_t>>> states(n + 1);
     states[0].push_back({0, 0});
-    std::vector<int64_t> prefix;
+    Vec<int64_t> prefix;
     for (size_t i = 0; i < rows.size(); i++) {
         for (const auto &a : rows[i]) {
             uint8_t c = arc_class(a);
@@ -917,23 +917,23 @@ bool is_ignorable_symbol(char32_t c)
            (c >= 0x1F000u && c <= 0x1FFFFu) || (c >= 0xE0100u && c <= 0xE01EFu);
 }
 
-void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
-                   const VocabView &vocab, std::vector<std::vector<Arc>> &rows)
+void build_lattice(const Vec<char32_t> &text, const LexiconView &lex,
+                   const VocabView &vocab, Vec<Vec<Arc>> &rows)
 {
     size_t n = text.size();
-    std::vector<char32_t> norm(n);
+    Vec<char32_t> norm(n);
     bool has_variant = false;
     for (size_t i = 0; i < n; i++) {
         norm[i] = normalize_variant(text[i]);
         if (norm[i] != text[i]) has_variant = true;
     }
-    std::vector<std::vector<Entry>> hits(n);
+    Vec<Vec<Entry>> hits(n);
     for (size_t i = 0; i < n; i++)
         lex.matches(text.data(), n, i, hits[i]);
     latin_words(text, hits, lex);
 
     if (has_variant) {
-        std::vector<std::vector<Entry>> nhits(n);
+        Vec<Vec<Entry>> nhits(n);
         for (size_t i = 0; i < n; i++)
             lex.matches(norm.data(), n, i, nhits[i]);
         latin_words(norm, nhits, lex);
@@ -964,18 +964,18 @@ void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
             }), row.end());
         }
     }
-    std::vector<uint8_t> has_hit(n, 0);
+    Vec<uint8_t> has_hit(n, 0);
     for (size_t i = 0; i < n; i++) has_hit[i] = !hits[i].empty();
 
-    std::vector<size_t> costs(n + 1, n + 1);
+    Vec<size_t> costs(n + 1, n + 1);
     costs[0] = 0;
     rows.assign(n + 1, {});
-    std::vector<size_t> missing;
+    Vec<size_t> missing;
 
     for (size_t i = 0; i < n; i++) {
         if (costs[i] > n) continue;
         char32_t c = text[i];
-        std::vector<Reading> outputs;
+        Vec<Reading> outputs;
         size_t end = wfst_transduce(text, i, outputs);
         auto &row = rows[i];
         for (auto &e : hits[i]) {
@@ -1032,7 +1032,7 @@ void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
                 row.push_back({uint32_t(i), uint32_t(i + 1), make_entry(uint32_t(i), uint32_t(i + 1), ""),
                                ArcKind::Pause, 0.0});
             } else if (c == U'々') {
-                std::string rep;
+                Str rep;
                 for (size_t j = i; j-- > 0;) {
                     if (text[j] != U'々') {
                         if (!vocab.is_pause(text[j]) && !is_ignorable_symbol(text[j]))
@@ -1052,7 +1052,7 @@ void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
                 char32_t prev = (i > 0) ? to_katakana(text[i - 1]) : 0;
                 if (prev >= U'ァ' && prev <= U'ヺ') {
                     char32_t rep = (c == U'ゞ' || c == U'ヾ') ? voice_kana(prev) : unvoice_kana(prev);
-                    std::string s;
+                    Str s;
                     append_u32_as_utf8(s, rep);
                     row.push_back({uint32_t(i), uint32_t(i + 1),
                                    make_entry(uint32_t(i), uint32_t(i + 1), std::move(s)),
@@ -1067,7 +1067,7 @@ void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
                     if (!is_small_kana(text[stop]) && has_hit[stop]) break;
                     stop++;
                 }
-                std::string rd;
+                Str rd;
                 for (size_t k = i; k < stop; k++)
                     append_u32_as_utf8(rd, to_katakana(text[k]));
                 row.push_back({uint32_t(i), uint32_t(stop),
@@ -1086,7 +1086,7 @@ void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
     }
 
     if (!missing.empty()) {
-        std::vector<uint8_t> live(n + 1, 0);
+        Vec<uint8_t> live(n + 1, 0);
         live[n] = 1;
         for (size_t i = n; i-- > 0;) {
             auto &r = rows[i];

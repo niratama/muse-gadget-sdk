@@ -650,14 +650,13 @@ def pack_lexicon_section(
         return any(0x3041 <= ord(c) <= 0x3096 for c in s)
 
     # Unified priority ranking -> binary-search maximum count that fits max_lexicon_bytes!
+    # (General English words are now covered by msw_en_words in .rodata, so only keep en_core here.)
     ranked = []  # (tier, subkey, surface, recs)
     for s, recs in all_entries:
         if s.isascii():
             sl = s.lower()
             if sl in en_core:
                 ranked.append((1, len(s), s, recs))
-            elif sl in en_keep:
-                ranked.append((4, len(s), s, recs))
         else:
             mc = min(r[3] for r in recs)
             okuri = has_kanji(s) and has_hira(s)
@@ -670,11 +669,17 @@ def pack_lexicon_section(
             elif okuri and mc == 6:
                 ranked.append((3, len(s), s, recs))
             elif mc == 6:
-                ranked.append((5, len(s), s, recs))
+                ranked.append((4, len(s), s, recs))
             elif okuri and mc == 7:
+                ranked.append((5, len(s), s, recs))
+            elif mc == 7:
                 ranked.append((6, len(s), s, recs))
             elif len(s) == 1:
                 ranked.append((7, mc, s, recs))
+            elif okuri and mc == 8:
+                ranked.append((8, len(s), s, recs))
+            elif mc == 8:
+                ranked.append((9, len(s), s, recs))
 
     ranked.sort(key=lambda t: (t[0], t[1], t[2]))
     pairs = [(s, recs) for _, _, s, recs in ranked]
@@ -703,7 +708,7 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
 
     # Build trie (dict of sym_id -> child_node_idx)
     children: list[dict[int, int]] = [{}]
-    term_recs: list[list | None] = [None]
+    term_recs: list[tuple[str, list] | None] = [None]
     for s, recs in entries:
         node = 0
         for ch in s:
@@ -715,28 +720,35 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
                 children.append({})
                 term_recs.append(None)
             node = nxt
-        term_recs[node] = recs
+        term_recs[node] = (s, recs)
 
-    # BFS order for LOUDS!
-    # Node 0 is root. For each node i in BFS order:
-    #   LOUDS emits `1` for each child (sorted by sym_id), followed by `0`.
-    #   So child range of node i (0-based):
-    #     start = (i == 0) ? 1 : (select0(i - 1) - i + 1)?
-    #   Let's use standard super-simple LOUDS convention:
-    #     Prefix with dummy super-root bits "10" (node 0 = root is the 1st '1', bit 0='1', bit 1='0').
-    #     Then for node i (0..N-1), emit `deg(i)` '1' bits followed by a '0' bit.
-    #     Wait: even simpler! Store `child_start` directly via `select0`:
-    #       Let `louds` have NO dummy prefix: for each node i in 0..N-1, emit deg(i) '1's then one '0'.
-    #       Total bits = (N - 1) ones + N zeros = 2*N - 1 bits!
-    #       Then for node i:
-    #         bit_start = (i == 0) ? 0 : select0(i - 1) + 1
-    #         bit_end   = select0(i)           (number of '1's = bit_end - bit_start = deg(i))
-    #         first_child_node_id = (bit_start - i) + 1  (since before bit_start there are exactly `i` zeros and `bit_start - i` ones, and node 0 is root!)
-    #       CHECK:
-    #         i = 0: bit_start = 0, first_child = (0 - 0) + 1 = 1. If deg(0) = 3, bits 0,1,2 are '1', bit 3 is '0' -> children are 1, 2, 3!
-    #         i = 1: select0(0) = 3 -> bit_start = 4, first_child = (4 - 1) + 1 = 4!
-    #         i = 2: if deg(1) = 0, bit 4 is '0', select0(1) = 4 -> bit_start = 5, first_child = (5 - 2) + 1 = 4!
-    #       THAT FORMULA IS SO CLEAN AND EXACT!
+    def literal_kana_id(c: str) -> int | None:
+        o = ord(c)
+        if 0x3041 <= o <= 0x3096:
+            return o + 96 - 0x30A0
+        if 0x30A1 <= o <= 0x30FA or o == 0x30FC:
+            return o - 0x30A0
+        if c == "・":
+            return -1
+        return None
+
+    def base_restore_bytes(word: str) -> bytes | None:
+        out_b = bytearray()
+        prev_c = None
+        for ch in word:
+            ch = prev_c if (ch == "々" and prev_c is not None) else ch
+            prev_c = ch
+            lit = literal_kana_id(ch)
+            if lit is not None:
+                if lit >= 0:
+                    out_b.append(lit)
+            else:
+                opts = bases.get(ch)
+                if not opts:
+                    return None
+                out_b.extend(opts[0])
+        return bytes(out_b)
+
     bfs_order = [0]
     bfs_sym = [0]
     q = deque([0])
@@ -750,7 +762,7 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
 
     term_bits = bytearray()
     term_bit_len = 0
-    term_payload_offs = bytearray()
+    term_block_offs: list[int] = []  # 1 uint32 per 8 terminals
     payload = bytearray()
     n_recs = 0
     n_terms = 0
@@ -771,23 +783,48 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
             louds_bit_len = push_bit(louds_bits, louds_bit_len, 1)
         louds_bit_len = push_bit(louds_bits, louds_bit_len, 0)
 
-        recs = term_recs[u]
-        if recs is not None:
+        item = term_recs[u]
+        if item is not None:
+            surf, recs = item
             term_bit_len = push_bit(term_bits, term_bit_len, 1)
-            off = len(payload)
-            assert off < (1 << 24), "payload exceeds 24-bit offset"
-            term_payload_offs.extend((off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF))
+            if (n_terms & 7) == 0:
+                term_block_offs.append(len(payload))
             n_terms += 1
+
+            br = base_restore_bytes(surf)
+            lit_suf = []
+            for ch in reversed(surf):
+                lit = literal_kana_id(ch)
+                if lit is not None and lit >= 0:
+                    lit_suf.append(lit)
+                else:
+                    break
+            lit_suf.reverse()
+
+            prev_rd = None
             for ri, (rd, acc, join, cost, ctx) in enumerate(recs):
                 more = 1 if (ri + 1 < len(recs)) else 0
                 assert 0 <= acc <= 31 and 0 <= join <= 3 and 0 <= cost <= 15
                 b0 = (acc & 31) | ((join & 3) << 5) | (more << 7)
-                b1 = cost & 15
                 b2 = ctx & 255
-                payload.extend((b0, b1, b2))
-                rb = bytearray(rd)
-                rb[-1] |= 0x80
-                payload.extend(rb)
+                if br is not None and rd == br:
+                    b1 = (cost & 15) | (1 << 4)  # mode=1: RESTORE_BASE (0 reading bytes)
+                    payload.extend((b0, b1, b2))
+                elif prev_rd is not None and rd == prev_rd:
+                    b1 = (cost & 15) | (2 << 4)  # mode=2: SAME_PREV (0 reading bytes)
+                    payload.extend((b0, b1, b2))
+                else:
+                    trim = 0
+                    max_k = min(3, len(lit_suf), len(rd) - 1)
+                    for k in range(1, max_k + 1):
+                        if rd[-k:] == bytes(lit_suf[-k:]):
+                            trim = k
+                    b1 = (cost & 15) | (trim << 6)  # mode=0: raw + trailing literal kana trim (0..3)
+                    payload.extend((b0, b1, b2))
+                    rb = bytearray(rd[:len(rd) - trim])
+                    rb[-1] |= 0x80
+                    payload.extend(rb)
+                prev_rd = rd
                 n_recs += 1
         else:
             term_bit_len = push_bit(term_bits, term_bit_len, 0)
@@ -862,7 +899,7 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
     term_off  = put_bytes(bytes(term_bits), 8)
     rank_off  = put_bytes(struct.pack(f"<{len(term_rank_dir)}I", *term_rank_dir), 4)
     sym_off   = put_bytes(struct.pack(f"<{n_nodes}H", *bfs_sym), 4)
-    poff_off  = put_bytes(bytes(term_payload_offs), 4)
+    poff_off  = put_bytes(struct.pack(f"<{len(term_block_offs)}I", *term_block_offs), 4)
     pay_off   = put_bytes(bytes(payload), 4)
     conn_off  = put_bytes(conn_bytes, 4)
     bcp_off   = put_bytes(struct.pack(f"<{len(bases_cp)}I", *bases_cp), 4)
@@ -876,7 +913,7 @@ def build_louds_blob(dict_hdr16: bytes, entries, bases, conn_bytes: bytes) -> tu
         len(louds_bits) // 8, len(select0_dir), len(term_bits) // 8, len(payload),
         alpha_off, root_off, louds_off, sel0_off, term_off, rank_off,
         sym_off, poff_off, pay_off, conn_off, bcp_off, boff_off, bpool_off,
-        0, 0
+        1, 0  # h[22]=1: compressed payload (base/prev/trim) + block-8 uint32 offsets
     )
     stats = {
         "nodes": n_nodes, "surfaces": n_terms, "records": n_recs,

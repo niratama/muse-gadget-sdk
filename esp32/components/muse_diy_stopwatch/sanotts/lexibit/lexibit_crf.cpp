@@ -51,20 +51,24 @@ struct Cell {
     uint16_t nucleus = 0;
 };
 
-void mbr_viterbi(const std::vector<std::vector<MoraEdge>> &edges, size_t size, std::vector<Cell> &best)
+void mbr_viterbi(const Vec<MoraEdge> &edge_pool, const Vec<uint32_t> &edge_off,
+                 size_t size, Vec<Cell> &best)
 {
-    const size_t n = edges.size();
-    std::vector<double> alpha(n + 1, -1e300);
+    const size_t n = edge_off.size() - 1;
+    Vec<double> alpha(n + 1, -1e300);
     alpha[0] = 0.0;
     for (size_t i = 0; i < n; i++) {
-        for (const auto &e : edges[i])
+        for (uint32_t ei = edge_off[i]; ei < edge_off[i + 1]; ei++) {
+            const auto &e = edge_pool[ei];
             alpha[e.end] = log_add(alpha[e.end], alpha[i] + e.score);
+        }
     }
-    std::vector<double> beta(n + 1, -1e300);
+    Vec<double> beta(n + 1, -1e300);
     beta[n] = 0.0;
-    std::vector<double> diff(size + 1, 0.0);
+    Vec<double> diff(size + 1, 0.0);
     for (size_t i = n; i-- > 0;) {
-        for (const auto &e : edges[i]) {
+        for (uint32_t ei = edge_off[i]; ei < edge_off[i + 1]; ei++) {
+            const auto &e = edge_pool[ei];
             double suffix = e.score + beta[e.end];
             beta[i] = log_add(beta[i], suffix);
             if (e.lo < e.hi) {
@@ -76,7 +80,7 @@ void mbr_viterbi(const std::vector<std::vector<MoraEdge>> &edges, size_t size, s
             }
         }
     }
-    std::vector<double> prefix(size + 1, 0.0);
+    Vec<double> prefix(size + 1, 0.0);
     double high = 0.0, utility = 0.0;
     for (size_t i = 0; i < size; i++) {
         high += diff[i];
@@ -86,10 +90,11 @@ void mbr_viterbi(const std::vector<std::vector<MoraEdge>> &edges, size_t size, s
     }
     prefix[size] = utility;
 
-    std::vector<double> raw(n + 1, -1e300);
+    Vec<double> raw(n + 1, -1e300);
     raw[0] = 0.0;
     for (size_t start = 0; start < n; start++) {
-        for (const auto &e : edges[start]) {
+        for (uint32_t ei = edge_off[start]; ei < edge_off[start + 1]; ei++) {
+            const auto &e = edge_pool[ei];
             double val = best[start].score + (prefix[e.hi] - prefix[e.lo]) + 0.5 * e.score;
             double orig = raw[start] + e.score;
             double prev = best[e.end].score;
@@ -101,10 +106,10 @@ void mbr_viterbi(const std::vector<std::vector<MoraEdge>> &edges, size_t size, s
     }
 }
 
-bool is_special_mora(const std::string &m) { return m == "ン" || m == "ッ" || m == "ー"; }
+bool is_special_mora(const Str &m) { return m == "ン" || m == "ッ" || m == "ー"; }
 
 // Decode a single UTF-8 katakana char starting at s[pos], advancing pos.
-char32_t next_u32(const std::string &s, size_t &pos)
+char32_t next_u32(const Str &s, size_t &pos)
 {
     const auto *u = reinterpret_cast<const uint8_t *>(s.data());
     if (pos >= s.size()) return 0;
@@ -125,12 +130,12 @@ char32_t next_u32(const std::string &s, size_t &pos)
 // --- reading_adjacent helpers ---
 bool is_han_or_iter(char32_t c) { return (c >= 0x3400u && c <= 0x9FFFu) || c == U'々'; }
 
-double adj_sound(const Arc &arc, const std::vector<char32_t> &text)
+double adj_sound(const Arc &arc, const Vec<char32_t> &text)
 {
     size_t wlen = arc.end - arc.start;
-    const std::string &r = arc.entry.reading;
+    const Str &r = arc.entry.reading;
     if (wlen == 1) {
-        if (r.find("ャ") != std::string::npos || r.find("ュ") != std::string::npos || r.find("ョ") != std::string::npos)
+        if (r.find("ャ") != Str::npos || r.find("ュ") != Str::npos || r.find("ョ") != Str::npos)
             return 1.0;
         size_t pos = 0;
         char32_t a = next_u32(r, pos);
@@ -160,8 +165,8 @@ double adj_sound(const Arc &arc, const std::vector<char32_t> &text)
     }
     size_t n = mora_count(r);
     if (n > wlen * 2) return -1.0;
-    if (r.find("ャ") != std::string::npos || r.find("ュ") != std::string::npos || r.find("ョ") != std::string::npos ||
-        r.find("ン") != std::string::npos || r.find("ッ") != std::string::npos)
+    if (r.find("ャ") != Str::npos || r.find("ュ") != Str::npos || r.find("ョ") != Str::npos ||
+        r.find("ン") != Str::npos || r.find("ッ") != Str::npos)
         return 1.0;
     static constexpr char32_t kOU[] = {
         U'オ',U'コ',U'ゴ',U'ソ',U'ゾ',U'ト',U'ド',U'ノ',U'ホ',U'ボ',U'ポ',U'モ',U'ヨ',U'ロ',
@@ -187,14 +192,14 @@ bool adj_eligible(const Arc &a)
 
 // --- bridge.mjs long-vowel & chibi-tts Layer-1 helpers ---
 
-bool in_str_list(const std::string &s, const char *const *list, size_t n)
+bool in_str_list(const Str &s, const char *const *list, size_t n)
 {
     for (size_t i = 0; i < n; i++)
         if (s == list[i]) return true;
     return false;
 }
 
-bool ends_with_any(const std::string &s, const char *const *list, size_t n)
+bool ends_with_any(const Str &s, const char *const *list, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
         size_t l = strlen(list[i]);
@@ -204,10 +209,10 @@ bool ends_with_any(const std::string &s, const char *const *list, size_t n)
     return false;
 }
 
-bool contains_any(const std::string &s, const char *const *list, size_t n)
+bool contains_any(const Str &s, const char *const *list, size_t n)
 {
     for (size_t i = 0; i < n; i++)
-        if (s.find(list[i]) != std::string::npos) return true;
+        if (s.find(list[i]) != Str::npos) return true;
     return false;
 }
 
@@ -300,7 +305,7 @@ constexpr KanaPhone kKanaToChibi[] = {
     {"ン",0,35},{"ッ",0,36},
 };
 
-bool lookup_kana_phone(const std::string &m, uint8_t &onset, uint8_t &nuc)
+bool lookup_kana_phone(const Str &m, uint8_t &onset, uint8_t &nuc)
 {
     for (const auto &kp : kKanaToChibi) {
         if (m == kp.kana) {
@@ -314,12 +319,12 @@ bool lookup_kana_phone(const std::string &m, uint8_t &onset, uint8_t &nuc)
 
 } // namespace
 
-void crf_inputs(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                std::vector<uint8_t> &ids3, std::vector<float> &feats24)
+void crf_inputs(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                Vec<uint8_t> &ids3, Vec<float> &feats24)
 {
     ids3.clear();
     feats24.clear();
-    std::vector<std::string> mlist;
+    Vec<Str> mlist;
     for (const auto &a : arcs) {
         const Entry &e = a.entry;
         split_moras(e.reading, mlist);
@@ -332,8 +337,9 @@ void crf_inputs(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
         float width = float(std::min<size_t>(a.end - a.start, 6)) / 6.0f;
         size_t k = e.accent;
         size_t count = (n == 0) ? 1 : n;
+        static const Str kEmpty;
         for (size_t idx = 0; idx < count; idx++) {
-            const std::string &m = (n == 0) ? std::string() : mlist[idx];
+            const Str &m = (n == 0) ? kEmpty : mlist[idx];
             size_t i = idx + 1;
             uint8_t r0 = ctx, r1 = 0, r2 = 0;
             if (!m.empty()) {
@@ -380,16 +386,16 @@ void crf_inputs(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
     }
 }
 
-bool crf_decode(const std::vector<Arc> &arcs, const float *mora_scores5, size_t M,
-                std::vector<Phrase> &phrases)
+bool crf_decode(const Vec<Arc> &arcs, const float *mora_scores5, size_t M,
+                Vec<Phrase> &phrases)
 {
     phrases.clear();
     if (arcs.empty()) return true;
 
-    std::vector<size_t> offsets;
+    Vec<size_t> offsets;
     offsets.reserve(arcs.size() + 1);
-    std::vector<std::string> mora_units;
-    std::vector<std::string> tmp;
+    Vec<Str> mora_units;
+    Vec<Str> tmp;
     for (const auto &a : arcs) {
         size_t first = mora_units.size();
         offsets.push_back(first);
@@ -402,17 +408,22 @@ bool crf_decode(const std::vector<Arc> &arcs, const float *mora_scores5, size_t 
     if (mora_units.size() != M)
         return false;
 
-    std::vector<double> prefix(M + 1, 0.0);
+    Vec<double> prefix(M + 1, 0.0);
     for (size_t i = 0; i < M; i++)
         prefix[i + 1] = prefix[i] + double(mora_scores5[i * 5 + 1]);
 
-    std::vector<std::vector<MoraEdge>> edges(arcs.size());
-    std::vector<uint16_t> legal;
+    Vec<MoraEdge> edge_pool;
+    edge_pool.reserve(arcs.size() * 24);
+    Vec<uint32_t> edge_off;
+    edge_off.reserve(arcs.size() + 1);
+    edge_off.push_back(0);
+    Vec<uint16_t> legal;
 
     for (size_t start = 0; start < arcs.size(); start++) {
         const Arc &a = arcs[start];
         if (a.kind == ArcKind::Pause) {
-            edges[start].push_back({start + 1, 0, 0, 0, 0.0});
+            edge_pool.push_back({start + 1, 0, 0, 0, 0.0});
+            edge_off.push_back(uint32_t(edge_pool.size()));
             continue;
         }
         legal.clear();
@@ -445,16 +456,17 @@ bool crf_decode(const std::vector<Arc> &arcs, const float *mora_scores5, size_t 
                 if (k == prior) val += 1.5 + double(mora_scores5[last_m * 5 + 3]);
                 val += double(k == 0 ? mora_scores5[last_m * 5 + 4] : mora_scores5[(first + k - 1) * 5 + 2]);
                 if (num_prior && j > start && k == prior) val += NUMERIC_NUCLEUS_BONUS;
-                edges[start].push_back({j + 1, k, lo, hi, val});
+                edge_pool.push_back({j + 1, k, lo, hi, val});
             };
             push_k(0);
             for (uint16_t k : legal) push_k(k);
         }
+        edge_off.push_back(uint32_t(edge_pool.size()));
     }
 
-    std::vector<Cell> best(arcs.size() + 1);
+    Vec<Cell> best(arcs.size() + 1);
     best[0].score = 0.0;
-    mbr_viterbi(edges, M, best);
+    mbr_viterbi(edge_pool, edge_off, M, best);
 
     size_t end = arcs.size();
     while (end != 0) {
@@ -485,11 +497,11 @@ bool crf_decode(const std::vector<Arc> &arcs, const float *mora_scores5, size_t 
 }
 
 // --- slash prior (slash.rs) ---
-void slash_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                  std::vector<double> &totals, const uint64_t *table, size_t table_len)
+void slash_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                  Vec<double> &totals, const uint64_t *table, size_t table_len)
 {
     if (!table || table_len == 0 || arcs.size() < 2) return;
-    std::vector<uint64_t> keys;
+    Vec<uint64_t> keys;
     for (size_t i = 0; i + 1 < arcs.size(); i++) {
         const Arc &a = arcs[i], &b = arcs[i + 1];
         if (a.kind != ArcKind::Fraction || b.kind != ArcKind::Date ||
@@ -554,8 +566,8 @@ void slash_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arc
 }
 
 // --- reading_prior (reading_prior.rs) ---
-void reading_prior_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                          std::vector<double> &scores, std::vector<size_t> &path,
+void reading_prior_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                          Vec<double> &scores, Vec<size_t> &path,
                           const uint8_t *data, size_t len)
 {
     if (!data || len < 20) return;
@@ -642,10 +654,10 @@ void reading_prior_adjust(const std::vector<char32_t> &text, const std::vector<A
 }
 
 // --- reading_adjacent (reading_adjacent.rs) ---
-void reading_adjacent_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                             const std::vector<double> &scores, std::vector<size_t> &path)
+void reading_adjacent_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                             const Vec<double> &scores, Vec<size_t> &path)
 {
-    std::vector<std::pair<size_t, size_t>> changes;
+    Vec<std::pair<size_t, size_t>> changes;
     for (size_t pos = 0; pos < path.size(); pos++) {
         size_t i = path[pos];
         const Arc &a = arcs[i];
@@ -678,8 +690,8 @@ void reading_adjacent_adjust(const std::vector<char32_t> &text, const std::vecto
 }
 
 // --- bridge.mjs inferLongFlags ---
-void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> &tokens,
-                      const std::vector<Phrase> &phrases, std::vector<uint8_t> &flags)
+void infer_long_flags(const Vec<char32_t> &text, const Vec<Arc> &tokens,
+                      const Vec<Phrase> &phrases, Vec<uint8_t> &flags)
 {
     flags.clear();
     auto is_phrase_end = [&](uint32_t pos) {
@@ -687,10 +699,10 @@ void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> 
         return false;
     };
     const Arc *prev_tok = nullptr;
-    std::string prev_surf;
-    std::string prev_last_mora;
+    Str prev_surf;
+    Str prev_last_mora;
     bool prev_hira_only = false;
-    std::vector<std::string> moras;
+    Vec<Str> moras;
 
     for (const auto &tok : tokens) {
         if (tok.entry.reading.empty()) {
@@ -701,7 +713,7 @@ void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> 
             continue;
         }
         split_moras(tok.entry.reading, moras);
-        std::string surf;
+        Str surf;
         u32_slice_to_utf8(text.data() + tok.start, tok.end - tok.start, surf);
 
         bool is_foreign = true;
@@ -721,7 +733,7 @@ void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> 
 
         for (size_t i = 0; i < moras.size(); i++) {
             bool is_long = false;
-            const std::string &cur = moras[i];
+            const Str &cur = moras[i];
             if (i == 0) {
                 bool cross_vol = (surf == "う");
                 bool non_coal_prev = (prev_surf == "を" || prev_surf == "の" || prev_surf == "と" || prev_surf == "も");
@@ -734,7 +746,7 @@ void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> 
                     is_long = true;
                 }
             } else if (!is_foreign) {
-                const std::string &prev = moras[i - 1];
+                const Str &prev = moras[i - 1];
                 bool is_last = (i + 1 == moras.size());
                 if (cur == "ウ" && in_str_list(prev, kORow, sizeof(kORow) / sizeof(kORow[0]))) {
                     if (!(is_last && is_wa_godan) && !is_non_ou) is_long = true;
@@ -746,27 +758,27 @@ void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> 
         }
         prev_tok = &tok;
         prev_surf = std::move(surf);
-        prev_last_mora = moras.empty() ? std::string() : moras.back();
+        prev_last_mora = moras.empty() ? Str() : moras.back();
         prev_hira_only = is_hira_only;
     }
 }
 
 // --- Direct emission of chibi-tts packed tokens ((phone_id << 2) | pitch) ---
-int phrases_to_chibi_tokens(const std::vector<char32_t> &text, const std::vector<Arc> &tokens,
-                            const std::vector<Phrase> &phrases,
+int phrases_to_chibi_tokens(const Vec<char32_t> &text, const Vec<Arc> &tokens,
+                            const Vec<Phrase> &phrases,
                             uint8_t *out_tokens, int out_cap)
 {
     if (phrases.empty() || !out_tokens || out_cap < 4)
         return 0;
 
-    std::vector<uint8_t> long_flags;
+    Vec<uint8_t> long_flags;
     infer_long_flags(text, tokens, phrases, long_flags);
     size_t total_moras = 0;
     for (const auto &p : phrases) total_moras += p.moras.size();
     bool use_long = (long_flags.size() == total_moras);
 
     // Check pause positions
-    std::vector<uint8_t> is_pause_pos(text.size(), 0);
+    Vec<uint8_t> is_pause_pos(text.size(), 0);
     for (const auto &tok : tokens) {
         if (tok.kind == ArcKind::Pause) {
             bool has_punct = false;
@@ -781,18 +793,18 @@ int phrases_to_chibi_tokens(const std::vector<char32_t> &text, const std::vector
 
     struct CleanPhrase {
         size_t raw_idx;
-        std::vector<std::string> moras;
+        Vec<Str> moras;
         uint16_t accent;
         bool has_pause_before;
     };
-    std::vector<CleanPhrase> clean;
+    Vec<CleanPhrase> clean;
     size_t cursor = 0;
     for (size_t idx = 0; idx < phrases.size(); idx++) {
         const Phrase &p = phrases[idx];
-        std::vector<std::string> ms;
-        std::vector<uint8_t> ls;
+        Vec<Str> ms;
+        Vec<uint8_t> ls;
         for (size_t i = 0; i < p.moras.size(); i++) {
-            std::string m = p.moras[i];
+            Str m = p.moras[i];
             if (m == "ヵ") m = "カ";
             else if (m == "ヶ") m = "ガ";
             uint8_t lf = use_long ? long_flags[cursor++] : 0;
@@ -827,10 +839,10 @@ int phrases_to_chibi_tokens(const std::vector<char32_t> &text, const std::vector
             ls.erase(ls.begin());
         }
         // Apply spoken long vowels + drop unanchored ー
-        std::vector<std::string> fms;
+        Vec<Str> fms;
         bool seen_anchor = false;
         for (size_t i = 0; i < ms.size(); i++) {
-            std::string m = (i > 0 && ls[i] && ms[i - 1] != "ッ") ? std::string("ー") : ms[i];
+            Str m = (i > 0 && ls[i] && ms[i - 1] != "ッ") ? Str("ー") : ms[i];
             if (m == "ー" && !seen_anchor) {
                 if (acc > fms.size()) acc--;
                 continue;
@@ -886,7 +898,7 @@ int phrases_to_chibi_tokens(const std::vector<char32_t> &text, const std::vector
                 else pitch = 1;
             }
 
-            const std::string &m = cp.moras[mi];
+            const Str &m = cp.moras[mi];
             if (m == "ー") {
                 if (prev_vowel != 0) {
                     if (!emit(prev_vowel, pitch)) return -1;

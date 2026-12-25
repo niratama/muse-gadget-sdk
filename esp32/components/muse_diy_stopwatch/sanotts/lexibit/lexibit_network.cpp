@@ -506,9 +506,10 @@ bool NetworkView::init(const uint8_t *base, size_t len, const NetConfig &cfg)
 
 const uint8_t *NetworkView::tensor_ptr(uint32_t idx) const { return base_ + offs_[idx]; }
 
-bool NetworkView::encode(const uint16_t *chars, const std::vector<std::vector<uint16_t>> &parts,
+bool NetworkView::encode(const uint16_t *chars, const Vec<uint16_t> &parts_flat,
+                         const Vec<uint32_t> &parts_off,
                          const float *feats8, size_t T, void *scratch, size_t scratch_bytes,
-                         std::vector<float> &x_out) const
+                         Vec<float> &x_out) const
 {
     if (T == 0)
         return false;
@@ -538,8 +539,9 @@ bool NetworkView::encode(const uint16_t *chars, const std::vector<std::vector<ui
         for (size_t t = 0; t < T; t++) {
             float total = 0.0f;
             float *dst = pooled + t * p;
-            for (size_t pos = 0; pos < parts[t].size(); pos++) {
-                uint16_t id = parts[t][pos];
+            uint32_t p0 = parts_off[t], p1 = parts_off[t + 1];
+            for (uint32_t pos = 0; p0 + pos < p1; pos++) {
+                uint16_t id = parts_flat[p0 + pos];
                 if (id == 0) continue;
                 float w = 1.0f / sqrtf(float(pos + 1));
                 total += w;
@@ -701,11 +703,11 @@ bool NetworkView::encode(const uint16_t *chars, const std::vector<std::vector<ui
 }
 
 bool NetworkView::score_with_context(const float *x, size_t T,
-                                     const std::vector<Arc> &arcs,
+                                     const Vec<Arc> &arcs,
                                      const uint8_t *contexts,
                                      const float *edge_feats8,
                                      void *scratch, size_t scratch_bytes,
-                                     std::vector<float> &scores7_out) const
+                                     Vec<float> &scores7_out) const
 {
     const size_t E = arcs.size();
     scores7_out.assign(E * 7, 0.0f);
@@ -750,7 +752,7 @@ bool NetworkView::score_with_context(const float *x, size_t T,
         float *dst = tail_in + idx * tail;
         memset(dst, 0, 32 * sizeof(float));
         // Pool katakana IDs of arc.entry.reading
-        const std::string &rd = arcs[idx].entry.reading;
+        const Str &rd = arcs[idx].entry.reading;
         const auto *u = reinterpret_cast<const uint8_t *>(rd.data());
         size_t pos_b = 0, mpos = 0;
         float total = 0.0f;
@@ -817,7 +819,7 @@ bool NetworkView::oov(const float *x, size_t T, size_t pos, float logits512[512]
 bool NetworkView::prosody_with_context(const uint8_t *ids3, const float *feats24, size_t M,
                                        const float *word_x, size_t n_words, const uint16_t *mora_word,
                                        void *scratch, size_t scratch_bytes,
-                                       std::vector<float> &scores5_out) const
+                                       Vec<float> &scores5_out) const
 {
     scores5_out.assign(M * 5, 0.0f);
     if (M == 0) return true;

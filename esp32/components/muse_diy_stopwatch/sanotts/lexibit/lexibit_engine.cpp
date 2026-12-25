@@ -68,11 +68,11 @@ void fill_edge_features(const Arc &a, float out[8])
     out[7] = (e.cost > 0) ? (float(e.cost) / 15.0f) : bflag(a.kind == ArcKind::Oov);
 }
 
-bool best_path(const std::vector<Arc> &arcs, const std::vector<double> &scores,
-               size_t n, std::vector<size_t> &path)
+bool best_path(const Vec<Arc> &arcs, const Vec<double> &scores,
+               size_t n, Vec<size_t> &path)
 {
-    std::vector<double> best(n + 1, -1e300);
-    std::vector<size_t> back(n + 1, 0);
+    Vec<double> best(n + 1, -1e300);
+    Vec<size_t> back(n + 1, 0);
     best[0] = 0.0;
     for (size_t i = 0; i < arcs.size(); i++) {
         double s = best[arcs[i].start] + scores[i];
@@ -93,7 +93,7 @@ bool best_path(const std::vector<Arc> &arcs, const std::vector<double> &scores,
     return true;
 }
 
-bool decode_oov(const float logits[512], std::string &out)
+bool decode_oov(const float logits[512], Str &out)
 {
     out.clear();
     for (int slot = 0; slot < 4; slot++) {
@@ -117,7 +117,7 @@ bool decode_oov(const float logits[512], std::string &out)
     return !out.empty();
 }
 
-void sync_iteration_marks(const std::vector<char32_t> &t, std::vector<Arc> &selected)
+void sync_iteration_marks(const Vec<char32_t> &t, Vec<Arc> &selected)
 {
     for (size_t idx = 1; idx < selected.size(); idx++) {
         Arc &a = selected[idx];
@@ -130,9 +130,9 @@ void sync_iteration_marks(const std::vector<char32_t> &t, std::vector<Arc> &sele
 }
 
 struct RunOutput {
-    std::vector<char32_t> text;
-    std::vector<Arc> tokens;
-    std::vector<Phrase> phrases;
+    Vec<char32_t> text;
+    Vec<Arc> tokens;
+    Vec<Phrase> phrases;
 };
 
 bool run_engine(const char *utf8_text, size_t utf8_len,
@@ -148,21 +148,26 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
     if (T == 0)
         return true;
 
-    std::vector<std::vector<Arc>> rows;
+    Vec<Vec<Arc>> rows;
     build_lattice(out.text, g_eng.lexicon, g_eng.vocab, rows);
 
-    // Build character inputs
-    std::vector<uint16_t> chars(T, 0);
-    std::vector<std::vector<uint16_t>> parts(T);
-    std::vector<float> feats(T * 8, 0.0f);
+    // Build character inputs (flattened part IDs avoid T tiny heap allocations)
+    Vec<uint16_t> chars(T, 0);
+    Vec<uint16_t> parts_flat;
+    parts_flat.reserve(T * 4);
+    Vec<uint32_t> parts_off;
+    parts_off.reserve(T + 1);
+    parts_off.push_back(0);
+    Vec<float> feats(T * 8, 0.0f);
     for (size_t i = 0; i < T; i++) {
         char32_t c = out.text[i];
         char32_t nc = normalize_variant(c);
         uint16_t cid = g_eng.vocab.char_id(c);
         if (cid == 0 && nc != c) cid = g_eng.vocab.char_id(nc);
         chars[i] = cid;
-        if (g_eng.vocab.has_ids(c)) g_eng.vocab.part_ids(c, parts[i]);
-        else g_eng.vocab.part_ids(nc, parts[i]);
+        if (g_eng.vocab.has_ids(c)) g_eng.vocab.part_ids(c, parts_flat);
+        else g_eng.vocab.part_ids(nc, parts_flat);
+        parts_off.push_back(uint32_t(parts_flat.size()));
 
         const auto &row = rows[i];
         size_t max_sz = 0;
@@ -187,32 +192,32 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
 
     // 1. Character encoder
     const int64_t t_enc0 = now_us();
-    std::vector<float> x;
-    if (!g_eng.network.encode(chars.data(), parts, feats.data(), T, scratch, scratch_bytes, x))
+    Vec<float> x;
+    if (!g_eng.network.encode(chars.data(), parts_flat, parts_off, feats.data(), T, scratch, scratch_bytes, x))
         return false;
     const int64_t t_enc1 = now_us();
 
     // 2. Edge scorer
-    std::vector<Arc> arcs;
+    Vec<Arc> arcs;
     for (auto &row : rows)
         for (auto &a : row)
             arcs.push_back(std::move(a));
     const size_t E = arcs.size();
-    std::vector<float> efeats(E * 8);
-    std::vector<uint8_t> ectx;
+    Vec<float> efeats(E * 8);
+    Vec<uint8_t> ectx;
     if (g_eng.network.arch() == 2) ectx.resize(E);
     for (size_t i = 0; i < E; i++) {
         fill_edge_features(arcs[i], efeats.data() + i * 8);
         if (g_eng.network.arch() == 2) ectx[i] = arc_context(arcs[i]);
     }
-    std::vector<float> escores;
+    Vec<float> escores;
     if (!g_eng.network.score_with_context(x.data(), T, arcs,
                                           ectx.empty() ? nullptr : ectx.data(),
                                           efeats.data(), scratch, scratch_bytes, escores))
         return false;
     const int64_t t_edge1 = now_us();
 
-    std::vector<double> totals(E);
+    Vec<double> totals(E);
     for (size_t i = 0; i < E; i++)
         totals[i] = arcs[i].score + double(escores[i * 7]);
 
@@ -221,7 +226,7 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
     if (has_slash)
         slash_adjust(out.text, arcs, totals, g_eng.slash_table, g_eng.slash_len);
 
-    std::vector<size_t> path;
+    Vec<size_t> path;
     if (!best_path(arcs, totals, T, path))
         return false;
 
@@ -240,7 +245,7 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
         char32_t ch = out.text[a.start];
         if (g_eng.vocab.has_ids(ch) || g_eng.vocab.has_ids(normalize_variant(ch))) {
             float logits[512];
-            std::string pred;
+            Str pred;
             if (g_eng.network.oov(x.data(), T, a.start, logits) && decode_oov(logits, pred))
                 a.entry.reading = std::move(pred);
         }
@@ -250,7 +255,7 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
     sync_iteration_marks(out.text, out.tokens);
 
     // Mixed-spelling prosody hint on secondary noun readings (saved original accent)
-    std::vector<uint16_t> orig_accents(out.tokens.size());
+    Vec<uint16_t> orig_accents(out.tokens.size());
     for (size_t k = 0; k < out.tokens.size(); k++) orig_accents[k] = out.tokens[k].entry.accent;
     for (size_t k = 0; k < out.tokens.size(); k++) {
         Arc &a = out.tokens[k];
@@ -275,13 +280,13 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
 
     // 3. Contextual prosody + CRF decode
     const int64_t t_pros0 = now_us();
-    std::vector<uint8_t> ids3;
-    std::vector<float> feats24;
+    Vec<uint8_t> ids3;
+    Vec<float> feats24;
     crf_inputs(out.text, out.tokens, ids3, feats24);
     const size_t M = ids3.size() / 3;
     const size_t d = g_eng.network.d();
-    std::vector<float> word_x(out.tokens.size() * d, 0.0f);
-    std::vector<uint16_t> mora_word;
+    Vec<float> word_x(out.tokens.size() * d, 0.0f);
+    Vec<uint16_t> mora_word;
     mora_word.reserve(M);
     for (size_t wi = 0; wi < out.tokens.size(); wi++) {
         const Arc &a = out.tokens[wi];
@@ -295,7 +300,7 @@ bool run_engine(const char *utf8_text, size_t utf8_len,
         if (mc == 0) mc = 1;
         for (size_t m = 0; m < mc; m++) mora_word.push_back(uint16_t(wi));
     }
-    std::vector<float> pscores;
+    Vec<float> pscores;
     if (!g_eng.network.prosody_with_context(ids3.data(), feats24.data(), M,
                                             word_x.data(), out.tokens.size(), mora_word.data(),
                                             scratch, scratch_bytes, pscores))
@@ -384,7 +389,7 @@ int lexibit_yomi_debug(const char *utf8_text, size_t utf8_len,
     if (!run_engine(utf8_text, utf8_len, scratch, scratch_bytes, out, stats))
         return -1;
 
-    std::string raw_read;
+    Str raw_read;
     for (const auto &p : out.phrases) raw_read += p.reading;
     if (out_reading && reading_cap > 0) {
         size_t n = std::min(raw_read.size(), reading_cap - 1);
@@ -392,9 +397,9 @@ int lexibit_yomi_debug(const char *utf8_text, size_t utf8_len,
         out_reading[n] = '\0';
     }
 
-    std::vector<uint8_t> lf;
+    Vec<uint8_t> lf;
     infer_long_flags(out.text, out.tokens, out.phrases, lf);
-    std::string spoken;
+    Str spoken;
     size_t cur = 0;
     for (const auto &p : out.phrases) {
         for (const auto &m : p.moras) {

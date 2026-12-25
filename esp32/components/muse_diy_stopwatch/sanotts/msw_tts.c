@@ -769,6 +769,15 @@ __attribute__((constructor)) static void msw_tts_register(void)
     rs_init();
 }
 
+static char *psram_strdup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) p = malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
 bool msw_tts_console(const char *line)
 {
     if (!strncmp(line, "msw.tts.cfg", 11)) {
@@ -796,7 +805,7 @@ bool msw_tts_console(const char *line)
             printf("@msw.yomi error busy\n@msw.yomi done\n");
             return true;
         }
-        char *text = strdup(line + 9);
+        char *text = psram_strdup(line + 9);
         if (!text || !start_task(yomi_task, text)) {
             free(text);
             atomic_store(&s_busy, false);
@@ -812,7 +821,7 @@ bool msw_tts_console(const char *line)
         printf("@msw.tts error busy\n@msw.tts done\n");
         return true;
     }
-    char *text = strdup(line + 8);
+    char *text = psram_strdup(line + 8);
     if (!text || !start_task(bench_task, text)) {
         free(text);
         atomic_store(&s_busy, false);

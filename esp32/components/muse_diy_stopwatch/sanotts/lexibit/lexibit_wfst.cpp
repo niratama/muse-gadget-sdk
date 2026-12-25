@@ -6,6 +6,7 @@
 #include "lexibit_internal.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace lexibit {
@@ -74,19 +75,19 @@ constexpr Suffix kCodes[] = {
     {"D", "ディー"}, {"DCG", "ディーシージー"}, {"WD", "ダブリューディー"}, {"WAY", "ウェイ"},
 };
 
-bool ends_with(const std::string &s, const char *suf)
+bool ends_with(const Str &s, const char *suf)
 {
     size_t n = strlen(suf);
     return s.size() >= n && memcmp(s.data() + s.size() - n, suf, n) == 0;
 }
 
-bool starts_with(const std::string &s, const char *pre)
+bool starts_with(const Str &s, const char *pre)
 {
     size_t n = strlen(pre);
     return s.size() >= n && memcmp(s.data(), pre, n) == 0;
 }
 
-bool ends_any(const std::string &w, std::initializer_list<const char *> opts)
+bool ends_any(const Str &w, std::initializer_list<const char *> opts)
 {
     for (const char *s : opts)
         if (ends_with(w, s))
@@ -94,14 +95,14 @@ bool ends_any(const std::string &w, std::initializer_list<const char *> opts)
     return false;
 }
 
-bool is_special_mora_str(const std::string &m)
+bool is_special_mora_str(const Str &m)
 {
     return m == "ン" || m == "ッ" || m == "ー";
 }
 
-uint16_t date_accent(const std::string &full, uint64_t day_num)
+uint16_t date_accent(const Str &full, uint64_t day_num)
 {
-    std::vector<std::string> units;
+    Vec<Str> units;
     split_moras(full, units);
     size_t n = units.size();
     if (n == 0)
@@ -115,15 +116,15 @@ uint16_t date_accent(const std::string &full, uint64_t day_num)
     return (k >= 1 && k <= n && !is_special_mora_str(units[k - 1])) ? uint16_t(k) : 0;
 }
 
-uint16_t fraction_accent(const std::string &prefix, const std::string &full)
+uint16_t fraction_accent(const Str &prefix, const Str &full)
 {
-    std::vector<std::string> units;
+    Vec<Str> units;
     split_moras(full, units);
     size_t k = mora_count(prefix) + 1;
     return (k >= 1 && k <= units.size() && !is_special_mora_str(units[k - 1])) ? uint16_t(k) : 0;
 }
 
-void geminate(std::string &word)
+void geminate(Str &word)
 {
     // All Japanese katakana chars are 3 UTF-8 bytes.
     if (word.size() >= 3)
@@ -131,8 +132,8 @@ void geminate(std::string &word)
     word += "ッ";
 }
 
-bool ends_sokuon(const std::string &w) { return ends_any(w, {"イチ", "ハチ", "ジュウ"}); }
-bool ends_geminate(const std::string &w)
+bool ends_sokuon(const Str &w) { return ends_any(w, {"イチ", "ハチ", "ジュウ"}); }
+bool ends_geminate(const Str &w)
 {
     return ends_any(w, {"イチ", "ロク", "ハチ", "ジュウ", "ヒャク", "ビャク", "ピャク", "オク"});
 }
@@ -191,11 +192,11 @@ char kanji_digit(char32_t c)
 
 bool numeric(char32_t c) { return is_ascii_digit(c) || is_kanji_number(c); }
 
-std::string read_number(uint64_t n)
+Str read_number(uint64_t n)
 {
     if (n == 0)
         return kDigits[0];
-    std::string out;
+    Str out;
     struct Scale { uint64_t s; const char *t; };
     constexpr Scale scales[4] = {
         {1000000000000ULL, "チョウ"}, {100000000ULL, "オク"}, {10000ULL, "マン"}, {1ULL, ""}
@@ -230,17 +231,17 @@ std::string read_number(uint64_t n)
     return out;
 }
 
-std::string read_digits(const std::string &raw)
+Str read_digits(const Str &raw)
 {
-    std::string out;
+    Str out;
     for (char c : raw)
         out += kDigits[uint8_t(c - '0')];
     return out;
 }
 
-std::string serial_digits(const char32_t *raw, size_t len, bool is_long)
+Str serial_digits(const char32_t *raw, size_t len, bool is_long)
 {
-    std::string out;
+    Str out;
     for (size_t i = 0; i < len; i++) {
         out += kDigits[uint8_t(raw[i] - U'0')];
         if (is_long && (raw[i] == U'2' || raw[i] == U'5'))
@@ -254,7 +255,7 @@ bool is_dash(char32_t c)
     return c == U'-' || c == U'−' || c == U'ー' || c == U'‐' || c == U'―';
 }
 
-bool phone_part(const std::vector<char32_t> &text, size_t start, size_t &out_end, std::vector<Reading> &out)
+bool phone_part(const Vec<char32_t> &text, size_t start, size_t &out_end, Vec<Reading> &out)
 {
     size_t first = start;
     while (first > 0 && (is_ascii_digit(text[first - 1]) ||
@@ -319,7 +320,7 @@ bool phone_part(const std::vector<char32_t> &text, size_t start, size_t &out_end
     return true;
 }
 
-std::string replace_last(uint64_t n, const char *four, bool short79)
+Str replace_last(uint64_t n, const char *four, bool short79)
 {
     uint64_t last = n % 10;
     const char *suf = nullptr;
@@ -331,7 +332,7 @@ std::string replace_last(uint64_t n, const char *four, bool short79)
     return read_number(n - last) + suf;
 }
 
-std::string read_day(uint64_t n)
+Str read_day(uint64_t n)
 {
     switch (n) {
     case 1:  return "ツイタチ";
@@ -351,9 +352,9 @@ std::string read_day(uint64_t n)
     }
 }
 
-std::string read_month(uint64_t n) { return replace_last(n, "シ", true) + "ガツ"; }
+Str read_month(uint64_t n) { return replace_last(n, "シ", true) + "ガツ"; }
 
-std::string read_count(uint64_t n, Suffix s)
+Str read_count(uint64_t n, Suffix s)
 {
     const char *suf = s.surf;
     const char *end = s.kana;
@@ -368,28 +369,28 @@ std::string read_count(uint64_t n, Suffix s)
         return read_count(n, {"人", "ニン"}) + end;
     if (strcmp(suf, "組") == 0 || strcmp(suf, "口") == 0 || strcmp(suf, "塗り") == 0 ||
         strcmp(suf, "品") == 0 || strcmp(suf, "通り") == 0) {
-        if (n == 1) return std::string("ヒト") + end;
-        if (n == 2) return std::string("フタ") + end;
+        if (n == 1) return Str("ヒト") + end;
+        if (n == 2) return Str("フタ") + end;
         if (strcmp(suf, "塗り") == 0) return {};
         return read_number(n) + end;
     }
     if (strcmp(suf, "日間") == 0 || strcmp(suf, "日中") == 0 || strcmp(suf, "日目") == 0) {
         if (strcmp(suf, "日中") == 0 && n != 1) return {};
-        std::string stem = (n >= 2 && n <= 31 && n != 20) ? read_day(n) : (read_number(n) + "ニチ");
+        Str stem = (n >= 2 && n <= 31 && n != 20) ? read_day(n) : (read_number(n) + "ニチ");
         return stem + end;
     }
     if (strcmp(suf, "時") == 0 || strcmp(suf, "時間") == 0) {
-        std::string hour = (n == 0) ? std::string("レイ") : replace_last(n, "ヨ", true);
+        Str hour = (n == 0) ? Str("レイ") : replace_last(n, "ヨ", true);
         return hour + end;
     }
     if (strcmp(suf, "つ") == 0) {
-        return (n >= 1 && n <= 10) ? std::string(kObjects[n - 1]) : std::string();
+        return (n >= 1 && n <= 10) ? Str(kObjects[n - 1]) : Str();
     }
     if ((strcmp(suf, "歳") == 0 || strcmp(suf, "才") == 0) && n == 20)
         return "ハタチ";
 
-    std::string word = (n == 0 && (strcmp(suf, "分") == 0 || strcmp(suf, "秒") == 0))
-                           ? std::string("レイ") : read_number(n);
+    Str word = (n == 0 && (strcmp(suf, "分") == 0 || strcmp(suf, "秒") == 0))
+                           ? Str("レイ") : read_number(n);
     const char *semi = nullptr, *voiced = nullptr;
     if (strcmp(suf, "本") == 0)      { semi = "ポン"; voiced = "ボン"; }
     else if (strcmp(suf, "匹") == 0) { semi = "ピキ"; voiced = "ビキ"; }
@@ -425,11 +426,11 @@ std::string read_count(uint64_t n, Suffix s)
 }
 
 struct Field {
-    std::string raw;
+    Str raw;
     uint64_t value = 0;
 };
 
-bool read_calendar(const std::vector<Field> &fields, std::string &out)
+bool read_calendar(const Vec<Field> &fields, Str &out)
 {
     bool has_y = false;
     uint64_t y_val = 2000;
@@ -453,11 +454,11 @@ bool read_calendar(const std::vector<Field> &fields, std::string &out)
     }
     if (d->value > days)
         return false;
-    out = (has_y ? read_count(y_val, {"年", "ネン"}) : std::string()) + read_month(m->value) + read_day(d->value);
+    out = (has_y ? read_count(y_val, {"年", "ネン"}) : Str()) + read_month(m->value) + read_day(d->value);
     return true;
 }
 
-bool read_clock(const std::vector<Field> &fields, bool colon, std::string &out)
+bool read_clock(const Vec<Field> &fields, bool colon, Str &out)
 {
     for (const auto &f : fields)
         if (f.raw.size() > 2) return false;
@@ -478,12 +479,12 @@ bool read_clock(const std::vector<Field> &fields, bool colon, std::string &out)
     return true;
 }
 
-std::string read_cardinal(const std::vector<Field> &fields, const Suffix *unit)
+Str read_cardinal(const Vec<Field> &fields, const Suffix *unit)
 {
     const Field &first = fields[0];
     const char *suf = unit ? unit->surf : "";
     const char *tail = unit ? unit->kana : "";
-    std::string word = read_number(first.value);
+    Str word = read_number(first.value);
     if (fields.size() > 1) {
         if (first.value == 0) word = "レイ";
         else if (ends_sokuon(word)) geminate(word);
@@ -514,7 +515,7 @@ struct Final {
     bool flag = false;
 };
 
-void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<Reading> &out)
+void emit_final(const Final &fin, const Vec<Field> &fields, Vec<Reading> &out)
 {
     out.clear();
     uint64_t n = fields[0].value;
@@ -527,7 +528,7 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
         return;
     case FinalTag::Code:
         if (fields[0].raw.size() == 1 && n != 0)
-            out.push_back({ArcKind::Unit, std::string(kEnglishNumbers[n]) + fin.suffix.kana, -1.0, 0});
+            out.push_back({ArcKind::Unit, Str(kEnglishNumbers[n]) + fin.suffix.kana, -1.0, 0});
         return;
     case FinalTag::Fraction: {
         uint64_t m = fields[1].value;
@@ -535,12 +536,12 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
         uint64_t top = jp_frac ? m : n;
         uint64_t bot = jp_frac ? n : m;
         if (bot == 0) return;
-        std::string pre = read_number(bot) + "ブンノ";
-        std::string full = pre + read_number(top);
+        Str pre = read_number(bot) + "ブンノ";
+        Str full = pre + read_number(top);
         uint16_t acc = fraction_accent(pre, full);
         out.push_back({ArcKind::Fraction, full, -1.0, acc});
         if (strcmp(fin.sep, "/") == 0) {
-            std::string dt;
+            Str dt;
             if (read_calendar(fields, dt)) {
                 uint16_t dacc = date_accent(dt, fields.back().value);
                 out.push_back({ArcKind::Date, dt, -1.0, dacc});
@@ -551,22 +552,22 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
     case FinalTag::Measured: {
         uint64_t denom = fields[1].value;
         if (denom == 0) return;
-        std::vector<Field> f0 = {fields[0]};
-        std::string val = fin.flag ? read_cardinal(f0, &fin.suffix) : read_count(n, fin.suffix);
+        Vec<Field> f0 = {fields[0]};
+        Str val = fin.flag ? read_cardinal(f0, &fin.suffix) : read_count(n, fin.suffix);
         if (val.empty()) return;
-        std::string pre = read_number(denom) + "ブンノ";
-        std::string full = pre + val;
+        Str pre = read_number(denom) + "ブンノ";
+        Str full = pre + val;
         out.push_back({ArcKind::Fraction, full, -1.0, fraction_accent(pre, full)});
         return;
     }
     case FinalTag::Date: {
         if (fin.flag && fields[0].raw.size() != 4) return;
-        std::string dt;
+        Str dt;
         if (!read_calendar(fields, dt)) return;
         uint64_t d = fields.back().value;
         uint16_t dacc = date_accent(dt, d);
         if (d == 17 || d == 27) {
-            std::string alt = dt.substr(0, dt.size() - strlen("シチニチ")) + "ナナニチ";
+            Str alt = dt.substr(0, dt.size() - strlen("シチニチ")) + "ナナニチ";
             uint16_t aacc = date_accent(alt, d);
             out.push_back({ArcKind::Date, dt, -1.0, dacc});
             out.push_back({ArcKind::Date, alt, -1.0, aacc});
@@ -582,7 +583,7 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
         return;
     }
     case FinalTag::Time: {
-        std::string tm;
+        Str tm;
         if (read_clock(fields, fin.flag, tm))
             out.push_back({ArcKind::Time, tm, -1.0, 0});
         return;
@@ -593,7 +594,7 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
         return;
     case FinalTag::Counter: {
         if (strcmp(fin.suffix.surf, "日") == 0 && n >= 1 && n <= 31) {
-            std::string dk = read_day(n);
+            Str dk = read_day(n);
             out.push_back({ArcKind::Date, dk, -1.0, date_accent(dk, n)});
             if (n == 1 || n == 20)
                 out.push_back({ArcKind::Counter, read_count(n, fin.suffix), -1.0, 0});
@@ -604,7 +605,7 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
             return;
         }
         if (strcmp(fin.suffix.surf, "時") == 0 && n > 24) return;
-        std::string k = read_count(n, fin.suffix);
+        Str k = read_count(n, fin.suffix);
         if (!k.empty())
             out.push_back({ArcKind::Counter, k, -1.0, 0});
         return;
@@ -615,7 +616,7 @@ void emit_final(const Final &fin, const std::vector<Field> &fields, std::vector<
 }
 
 struct State {
-    std::vector<std::pair<char32_t, int>> edges;
+    Vec<std::pair<char32_t, int>> edges;
     Final output{};
     int next(char32_t c) const
     {
@@ -627,7 +628,7 @@ struct State {
 
 constexpr char32_t kFieldCh = 0;
 
-void utf8_raw_to_u32(const char *s, size_t len, std::vector<char32_t> &out)
+void utf8_raw_to_u32(const char *s, size_t len, Vec<char32_t> &out)
 {
     out.clear();
     const auto *u = reinterpret_cast<const uint8_t *>(s);
@@ -649,12 +650,12 @@ void utf8_raw_to_u32(const char *s, size_t len, std::vector<char32_t> &out)
     }
 }
 
-const std::vector<State> &machine()
+const Vec<State> &machine()
 {
-    static const std::vector<State> kStates = []() {
-        std::vector<State> states(1);
+    static const Vec<State> kStates = []() {
+        Vec<State> states(1);
         auto add = [&](const char *pat, size_t pat_len, const char *suf, Final fin) {
-            std::vector<char32_t> seq, s2;
+            Vec<char32_t> seq, s2;
             utf8_raw_to_u32(pat, pat_len, seq);
             utf8_raw_to_u32(suf, strlen(suf), s2);
             seq.insert(seq.end(), s2.begin(), s2.end());
@@ -704,9 +705,9 @@ const std::vector<State> &machine()
     return kStates;
 }
 
-bool kanji_number(const char32_t *raw, size_t len, std::string &out)
+bool kanji_number(const char32_t *raw, size_t len, Str &out)
 {
-    std::vector<char32_t> mapped;
+    Vec<char32_t> mapped;
     mapped.reserve(len);
     bool all_ascii = true;
     for (size_t i = 0; i < len; i++) {
@@ -757,11 +758,14 @@ bool kanji_number(const char32_t *raw, size_t len, std::string &out)
         dlen = 0;
     }
     if (pending >= place) return false;
-    out = std::to_string(value + group + pending);
+    char buf[32];
+    int blen = snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(value + group + pending));
+    if (blen <= 0) return false;
+    out.assign(buf, size_t(blen));
     return true;
 }
 
-bool read_field(const std::vector<char32_t> &text, size_t start, bool grouped, size_t &out_end, std::string &out_raw)
+bool read_field(const Vec<char32_t> &text, size_t start, bool grouped, size_t &out_end, Str &out_raw)
 {
     size_t end = start;
     while (end < text.size() && is_ascii_digit(text[end]))
@@ -797,7 +801,7 @@ bool read_field(const std::vector<char32_t> &text, size_t start, bool grouped, s
     return true;
 }
 
-bool suffix_eq_u32(const std::vector<char32_t> &text, size_t end, std::initializer_list<char32_t> pat)
+bool suffix_eq_u32(const Vec<char32_t> &text, size_t end, std::initializer_list<char32_t> pat)
 {
     if (end < pat.size()) return false;
     size_t i = end - pat.size();
@@ -807,12 +811,12 @@ bool suffix_eq_u32(const std::vector<char32_t> &text, size_t end, std::initializ
     return true;
 }
 
-size_t scan_numeric(const std::vector<char32_t> &text, size_t start, std::vector<Reading> &best_out)
+size_t scan_numeric(const Vec<char32_t> &text, size_t start, Vec<Reading> &best_out)
 {
     const auto &states = machine();
     size_t cursor = start;
     int state = 0;
-    std::vector<Field> fields;
+    Vec<Field> fields;
     fields.reserve(3);
     size_t best_end = start;
     best_out.clear();
@@ -826,7 +830,7 @@ size_t scan_numeric(const std::vector<char32_t> &text, size_t start, std::vector
         state = nxt;
         if (is_inp) {
             size_t stop = 0;
-            std::string raw;
+            Str raw;
             if (!read_field(text, cursor, fields.empty(), stop, raw)) break;
             cursor = stop;
             if (raw.size() > 16) {
@@ -862,7 +866,7 @@ size_t scan_numeric(const std::vector<char32_t> &text, size_t start, std::vector
                     continue;
                 }
             }
-            std::vector<Reading> readings;
+            Vec<Reading> readings;
             if (output.tag == FinalTag::Counter && strcmp(output.suffix.surf, "分") == 0 &&
                 (prev == U'勝' || prev == U'敗')) {
                 readings.push_back({ArcKind::Counter, read_number(fields[0].value) + "ワケ", -1.0, 0});
@@ -885,7 +889,7 @@ size_t scan_numeric(const std::vector<char32_t> &text, size_t start, std::vector
                        std::all_of(text.begin() + start, text.begin() + cursor - 1, is_ascii_digit)) {
                 readings.push_back({ArcKind::Counter, serial_digits(text.data() + start, cursor - start - 1, false) + "ゴウ", -1.0, 0});
                 if (text[start] != U'0') {
-                    std::vector<Reading> extra;
+                    Vec<Reading> extra;
                     emit_final(output, fields, extra);
                     readings.insert(readings.end(), extra.begin(), extra.end());
                 }
@@ -915,7 +919,7 @@ size_t scan_numeric(const std::vector<char32_t> &text, size_t start, std::vector
 
 bool is_jp(char32_t c) { return is_kana(c) || (c >= 0x3400u && c <= 0x9FFFu); }
 
-bool is_separator(const std::vector<char32_t> &text, size_t start)
+bool is_separator(const Vec<char32_t> &text, size_t start)
 {
     char32_t c = text[start];
     char32_t left = start > 0 ? text[start - 1] : 0;
@@ -989,7 +993,7 @@ bool is_kanji_number(char32_t c)
     return c == U'十' || c == U'百' || c == U'千' || c == U'万' || c == U'億' || c == U'兆' || kanji_digit(c) != 0;
 }
 
-size_t wfst_transduce(const std::vector<char32_t> &text, size_t start, std::vector<Reading> &out)
+size_t wfst_transduce(const Vec<char32_t> &text, size_t start, Vec<Reading> &out)
 {
     out.clear();
     if (start >= text.size())
@@ -1011,7 +1015,7 @@ size_t wfst_transduce(const std::vector<char32_t> &text, size_t start, std::vect
         return start;
     if ((c == U'+' || c == U'-' || c == U'−' || c == U'±' || c == U'¥' || c == U'$' || c == U'▲' || c == U'△') &&
         start + 1 < text.size() && is_ascii_digit(text[start + 1])) {
-        std::vector<Reading> sub;
+        Vec<Reading> sub;
         size_t end = scan_numeric(text, start + 1, sub);
         if (c == U'¥' || c == U'$') {
             if (!sub.empty() && sub[0].kind == ArcKind::Number) {
@@ -1022,7 +1026,7 @@ size_t wfst_transduce(const std::vector<char32_t> &text, size_t start, std::vect
             size_t shift = mora_count(pron);
             for (auto &r : sub) {
                 if (r.kind == ArcKind::Number || r.kind == ArcKind::Unit || r.kind == ArcKind::Fraction) {
-                    r.kana = std::string(pron) + r.kana;
+                    r.kana = Str(pron) + r.kana;
                     if (r.accent > 0) r.accent = uint16_t(r.accent + shift);
                     out.push_back(std::move(r));
                 }

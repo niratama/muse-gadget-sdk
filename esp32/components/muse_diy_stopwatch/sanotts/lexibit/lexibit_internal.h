@@ -3,10 +3,46 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
+#include <type_traits>
 #include <vector>
 
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
+
 namespace lexibit {
+
+// Route all transient LexiBit containers (including <=512 B blocks that would
+// otherwise hit CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) to PSRAM on ESP32-S3,
+// eliminating internal SRAM spikes and fragmentation during G2P inference.
+template <class T>
+struct PsramAlloc {
+    using value_type = T;
+    using is_always_equal = std::true_type;
+    PsramAlloc() noexcept = default;
+    template <class U> PsramAlloc(const PsramAlloc<U> &) noexcept {}
+    T *allocate(std::size_t n)
+    {
+        if (n == 0) return nullptr;
+        void *p = nullptr;
+#ifdef ESP_PLATFORM
+        p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!p) p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_8BIT);
+#else
+        p = std::malloc(n * sizeof(T));
+#endif
+        return static_cast<T *>(p);
+    }
+    void deallocate(T *p, std::size_t) noexcept { std::free(p); }
+    template <class U> bool operator==(const PsramAlloc<U> &) const noexcept { return true; }
+    template <class U> bool operator!=(const PsramAlloc<U> &) const noexcept { return false; }
+};
+
+template <class T>
+using Vec = std::vector<T, PsramAlloc<T>>;
+using Str = std::basic_string<char, std::char_traits<char>, PsramAlloc<char>>;
 
 enum class ArcKind : uint8_t {
     Dict = 0,
@@ -26,7 +62,7 @@ enum class ArcKind : uint8_t {
 struct Entry {
     uint32_t start = 0; // char offset in normalized text
     uint32_t end = 0;
-    std::string reading; // UTF-8 katakana (or empty for pause/oov)
+    Str reading; // UTF-8 katakana (or empty for pause/oov)
     uint16_t accent = 0;
     uint8_t join = 0;
     uint8_t cost = 0;
@@ -43,7 +79,7 @@ struct Arc {
 
 struct Reading {
     ArcKind kind = ArcKind::Number;
-    std::string kana;
+    Str kana;
     double weight = -1.0;
     uint16_t accent = 0;
 };
@@ -51,10 +87,10 @@ struct Reading {
 struct Phrase {
     uint32_t start = 0;
     uint32_t end = 0;
-    std::string reading;
-    std::vector<std::string> moras;
+    Str reading;
+    Vec<Str> moras;
     uint16_t accent = 0;
-    std::vector<uint8_t> pitch;
+    Vec<uint8_t> pitch;
 };
 
 // --- LXB1 binary container headers (match pack_lexibit_msw.py) ---
@@ -85,7 +121,7 @@ public:
     uint16_t part_id(char32_t c) const;
     bool has_ids(char32_t c) const;
     // Appends part IDs for `c` into `out` (falls back to [part_id(c)]).
-    void part_ids(char32_t c, std::vector<uint16_t> &out) const;
+    void part_ids(char32_t c, Vec<uint16_t> &out) const;
     char32_t phonetic(char32_t c) const; // 0 if none
     bool is_decimal(char32_t c) const;
     bool is_pause(char32_t c) const;
@@ -112,9 +148,9 @@ public:
     bool init(const uint8_t *base, size_t len);
 
     // Append all prefix matches starting at text[start..].
-    void matches(const char32_t *text, size_t n, size_t start, std::vector<Entry> &out) const;
+    void matches(const char32_t *text, size_t n, size_t start, Vec<Entry> &out) const;
     // Single-character base reading (UTF-8 katakana), or empty if absent.
-    std::string base_reading(char32_t c) const;
+    Str base_reading(char32_t c) const;
     // 256x256 connection cost matrix.
     const int8_t *connections() const { return conn_; }
     const uint8_t *orig_hdr16() const { return orig_hdr_; }
@@ -126,11 +162,16 @@ private:
     int child(uint32_t node, char32_t c) const;
     bool is_terminal(uint32_t node) const;
     uint32_t term_rank(uint32_t node) const;
-    void append_node_records(uint32_t node, uint32_t start, uint32_t end, std::vector<Entry> &out) const;
+    const uint8_t *term_payload_ptr(uint32_t ridx) const;
+    void decode_record_reading(const char32_t *surf, size_t slen, uint8_t b1,
+                               const uint8_t *&p, const Str &prev_rd, Str &out) const;
+    void append_node_records(uint32_t node, const char32_t *text, uint32_t start, uint32_t end,
+                             Vec<Entry> &out) const;
 
     const uint8_t *orig_hdr_ = nullptr;
     uint32_t n_nodes_ = 0, n_terms_ = 0, n_recs_ = 0, n_syms_ = 0, n_bases_ = 0;
     uint32_t n_louds_words_ = 0, n_sel0_ = 0, n_term_words_ = 0, payload_len_ = 0;
+    uint32_t lex_flags_ = 0;
     const uint32_t *alpha_ = nullptr;
     const uint32_t *root_ = nullptr;
     const uint64_t *louds_ = nullptr;
@@ -139,6 +180,7 @@ private:
     const uint32_t *term_rank_ = nullptr;
     const uint16_t *sym_ = nullptr;
     const uint8_t *poff3_ = nullptr;
+    const uint32_t *poff32_ = nullptr;
     const uint8_t *payload_ = nullptr;
     const int8_t *conn_ = nullptr;
     const uint32_t *bases_cp_ = nullptr;
@@ -148,9 +190,9 @@ private:
 
 // --- UTF-8 / UTF-32 / Katakana utilities ---
 
-void utf8_to_u32_nfkc(const char *s, size_t len, std::vector<char32_t> &out);
-void append_u32_as_utf8(std::string &dst, char32_t cp);
-void u32_slice_to_utf8(const char32_t *p, size_t len, std::string &dst);
+void utf8_to_u32_nfkc(const char *s, size_t len, Vec<char32_t> &out);
+void append_u32_as_utf8(Str &dst, char32_t cp);
+void u32_slice_to_utf8(const char32_t *p, size_t len, Str &dst);
 bool is_han(char32_t c);
 bool is_kana(char32_t c);
 bool is_small_kana(char32_t c);
@@ -163,17 +205,17 @@ char32_t normalize_variant(char32_t c);
 bool is_ignorable_symbol(char32_t c);
 
 // Split UTF-8 katakana into moras (or count them).
-size_t mora_count(const std::string &reading);
-void split_moras(const std::string &reading, std::vector<std::string> &out);
+size_t mora_count(const Str &reading);
+void split_moras(const Str &reading, Vec<Str> &out);
 
 // --- WFST ---
 bool is_kanji_number(char32_t c);
-size_t wfst_transduce(const std::vector<char32_t> &text, size_t start, std::vector<Reading> &out);
+size_t wfst_transduce(const Vec<char32_t> &text, size_t start, Vec<Reading> &out);
 extern const char *const kEnglishNumbers[10];
 
 // --- Lattice ---
-void build_lattice(const std::vector<char32_t> &text, const LexiconView &lex,
-                   const VocabView &vocab, std::vector<std::vector<Arc>> &rows);
+void build_lattice(const Vec<char32_t> &text, const LexiconView &lex,
+                   const VocabView &vocab, Vec<Vec<Arc>> &rows);
 
 // --- Neural Network (flash-mmap LBQ9) ---
 struct NetConfig {
@@ -193,23 +235,23 @@ public:
     bool needs_encoded_for_prosody() const { return cfg_.arch == 2 && has_prosody(); }
 
     // Scratch-backed forward passes (x has shape [T, d]).
-    bool encode(const uint16_t *chars, const std::vector<std::vector<uint16_t>> &parts,
+    bool encode(const uint16_t *chars, const Vec<uint16_t> &parts_flat, const Vec<uint32_t> &parts_off,
                 const float *feats8, size_t T, void *scratch, size_t scratch_bytes,
-                std::vector<float> &x_out) const;
+                Vec<float> &x_out) const;
 
     bool score_with_context(const float *x, size_t T,
-                            const std::vector<Arc> &arcs,
+                            const Vec<Arc> &arcs,
                             const uint8_t *contexts, // optional when arch==1
                             const float *edge_feats8,
                             void *scratch, size_t scratch_bytes,
-                            std::vector<float> &scores7_out) const;
+                            Vec<float> &scores7_out) const;
 
     bool oov(const float *x, size_t T, size_t pos, float logits512[512]) const;
 
     bool prosody_with_context(const uint8_t *ids3, const float *feats24, size_t M,
                               const float *word_x, size_t n_words, const uint16_t *mora_word,
                               void *scratch, size_t scratch_bytes,
-                              std::vector<float> &scores5_out) const;
+                              Vec<float> &scores5_out) const;
 
 private:
     const uint8_t *tensor_ptr(uint32_t idx) const;
@@ -221,27 +263,27 @@ private:
 };
 
 // --- CRF, Priors, and Bridge to chibi-tts ---
-void crf_inputs(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                std::vector<uint8_t> &ids3, std::vector<float> &feats24);
+void crf_inputs(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                Vec<uint8_t> &ids3, Vec<float> &feats24);
 
-bool crf_decode(const std::vector<Arc> &arcs, const float *mora_scores5, size_t M,
-                std::vector<Phrase> &phrases);
+bool crf_decode(const Vec<Arc> &arcs, const float *mora_scores5, size_t M,
+                Vec<Phrase> &phrases);
 
-void slash_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                  std::vector<double> &totals, const uint64_t *table, size_t table_len);
+void slash_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                  Vec<double> &totals, const uint64_t *table, size_t table_len);
 
-void reading_prior_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                          std::vector<double> &scores, std::vector<size_t> &path,
+void reading_prior_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                          Vec<double> &scores, Vec<size_t> &path,
                           const uint8_t *data, size_t len);
 
-void reading_adjacent_adjust(const std::vector<char32_t> &text, const std::vector<Arc> &arcs,
-                             const std::vector<double> &scores, std::vector<size_t> &path);
+void reading_adjacent_adjust(const Vec<char32_t> &text, const Vec<Arc> &arcs,
+                             const Vec<double> &scores, Vec<size_t> &path);
 
-void infer_long_flags(const std::vector<char32_t> &text, const std::vector<Arc> &tokens,
-                      const std::vector<Phrase> &phrases, std::vector<uint8_t> &flags);
+void infer_long_flags(const Vec<char32_t> &text, const Vec<Arc> &tokens,
+                      const Vec<Phrase> &phrases, Vec<uint8_t> &flags);
 
-int phrases_to_chibi_tokens(const std::vector<char32_t> &text, const std::vector<Arc> &tokens,
-                            const std::vector<Phrase> &phrases,
+int phrases_to_chibi_tokens(const Vec<char32_t> &text, const Vec<Arc> &tokens,
+                            const Vec<Phrase> &phrases,
                             uint8_t *out_tokens, int out_cap);
 
 } // namespace lexibit

@@ -97,7 +97,7 @@ bool decode_utf8_one(const uint8_t *s, size_t n, size_t &i, char32_t &cp)
     return false;
 }
 
-void decode_kana_bytes(const uint8_t *p, std::string &dst)
+void decode_kana_bytes(const uint8_t *p, Str &dst)
 {
     for (;;) {
         uint8_t raw = *p++;
@@ -112,7 +112,7 @@ void decode_kana_bytes(const uint8_t *p, std::string &dst)
 
 } // namespace
 
-void append_u32_as_utf8(std::string &dst, char32_t cp)
+void append_u32_as_utf8(Str &dst, char32_t cp)
 {
     if (cp < 0x80u) {
         dst.push_back(char(cp));
@@ -131,13 +131,13 @@ void append_u32_as_utf8(std::string &dst, char32_t cp)
     }
 }
 
-void u32_slice_to_utf8(const char32_t *p, size_t len, std::string &dst)
+void u32_slice_to_utf8(const char32_t *p, size_t len, Str &dst)
 {
     for (size_t i = 0; i < len; i++)
         append_u32_as_utf8(dst, p[i]);
 }
 
-void utf8_to_u32_nfkc(const char *s, size_t len, std::vector<char32_t> &out)
+void utf8_to_u32_nfkc(const char *s, size_t len, Vec<char32_t> &out)
 {
     out.clear();
     const auto *u = reinterpret_cast<const uint8_t *>(s);
@@ -216,7 +216,7 @@ bool is_ascii_upper(char32_t c) { return c >= 'A' && c <= 'Z'; }
 bool is_ascii_lower(char32_t c) { return c >= 'a' && c <= 'z'; }
 char32_t ascii_to_lower(char32_t c) { return is_ascii_upper(c) ? (c + ('a' - 'A')) : c; }
 
-size_t mora_count(const std::string &reading)
+size_t mora_count(const Str &reading)
 {
     const auto *u = reinterpret_cast<const uint8_t *>(reading.data());
     size_t n = reading.size(), i = 0, count = 0;
@@ -234,7 +234,7 @@ size_t mora_count(const std::string &reading)
     return count;
 }
 
-void split_moras(const std::string &reading, std::vector<std::string> &out)
+void split_moras(const Str &reading, Vec<Str> &out)
 {
     out.clear();
     const auto *u = reinterpret_cast<const uint8_t *>(reading.data());
@@ -315,15 +315,14 @@ bool VocabView::has_ids(char32_t c) const
     return bsearch_u32(ids_cp_, n_ids_, uint32_t(c)) >= 0;
 }
 
-void VocabView::part_ids(char32_t c, std::vector<uint16_t> &out) const
+void VocabView::part_ids(char32_t c, Vec<uint16_t> &out) const
 {
-    out.clear();
     int idx = bsearch_u32(ids_cp_, n_ids_, uint32_t(c));
     if (idx >= 0) {
         uint32_t meta = ids_meta_[idx];
         uint32_t off = meta >> 8;
         uint32_t cnt = meta & 0xFFu;
-        out.assign(ids_pool_ + off, ids_pool_ + off + cnt);
+        out.insert(out.end(), ids_pool_ + off, ids_pool_ + off + cnt);
     } else {
         out.push_back(part_id(c));
     }
@@ -374,11 +373,13 @@ bool LexiconView::init(const uint8_t *base, size_t len)
     term_rank_     = reinterpret_cast<const uint32_t *>(base + h[14]);
     sym_           = reinterpret_cast<const uint16_t *>(base + h[15]);
     poff3_         = base + h[16];
+    poff32_        = reinterpret_cast<const uint32_t *>(base + h[16]);
     payload_       = base + h[17];
     conn_          = reinterpret_cast<const int8_t *>(base + h[18]);
     bases_cp_      = reinterpret_cast<const uint32_t *>(base + h[19]);
     bases_off_     = reinterpret_cast<const uint32_t *>(base + h[20]);
     bases_pool_    = base + h[21];
+    lex_flags_     = h[22];
     return n_nodes_ > 0 && n_syms_ > 0;
 }
 
@@ -448,12 +449,82 @@ uint32_t LexiconView::term_rank(uint32_t node) const
     return term_rank_[w] + uint32_t(__builtin_popcountll(term_[w] & mask));
 }
 
-void LexiconView::append_node_records(uint32_t node, uint32_t start, uint32_t end,
-                                      std::vector<Entry> &out) const
+const uint8_t *LexiconView::term_payload_ptr(uint32_t ridx) const
+{
+    if ((lex_flags_ & 1u) == 0) {
+        return payload_ + rd_u24(poff3_ + ridx * 3u);
+    }
+    const uint8_t *p = payload_ + poff32_[ridx >> 3];
+    uint32_t rem = ridx & 7u;
+    for (uint32_t s = 0; s < rem; s++) {
+        for (;;) {
+            uint8_t b0 = *p++;
+            uint8_t b1 = *p++;
+            p++; // b2 (ctx)
+            if (((b1 >> 4) & 3u) == 0u) {
+                while (!(*p++ & 0x80u)) {}
+            }
+            if ((b0 & 0x80u) == 0)
+                break;
+        }
+    }
+    return p;
+}
+
+void LexiconView::decode_record_reading(const char32_t *surf, size_t slen, uint8_t b1,
+                                        const uint8_t *&p, const Str &prev_rd, Str &out) const
+{
+    uint8_t mode = (lex_flags_ & 1u) ? ((b1 >> 4) & 3u) : 0u;
+    if (mode == 1u) {
+        // RESTORE_BASE: reconstruct reading from surface + kanji base_reading
+        out.clear();
+        char32_t prev_c = 0;
+        for (size_t i = 0; i < slen; i++) {
+            char32_t c = surf[i];
+            if (c == U'々' && prev_c != 0) c = prev_c;
+            prev_c = c;
+            if (c >= U'ぁ' && c <= U'ゖ') {
+                append_u32_as_utf8(out, c + 96u);
+            } else if ((c >= U'ァ' && c <= U'ヺ') || c == U'ー') {
+                append_u32_as_utf8(out, c);
+            } else if (c == U'・') {
+                // skipped
+            } else {
+                int idx = bsearch_u32(bases_cp_, n_bases_, uint32_t(c));
+                if (idx >= 0) {
+                    const uint8_t *bp = bases_pool_ + bases_off_[idx];
+                    for (;;) {
+                        uint8_t raw = *bp++;
+                        append_u32_as_utf8(out, 0x30A0u + char32_t(raw & 0x7Fu));
+                        if (raw & 0x80u) break;
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (mode == 2u) {
+        out = prev_rd;
+        return;
+    }
+    decode_kana_bytes(p, out);
+    while (!(*p++ & 0x80u)) {}
+    uint8_t trim = (lex_flags_ & 1u) ? ((b1 >> 6) & 3u) : 0u;
+    if (trim > 0 && trim <= slen) {
+        for (size_t i = slen - trim; i < slen; i++) {
+            char32_t c = surf[i];
+            if (c >= U'ぁ' && c <= U'ゖ') c += 96u;
+            append_u32_as_utf8(out, c);
+        }
+    }
+}
+
+void LexiconView::append_node_records(uint32_t node, const char32_t *text, uint32_t start, uint32_t end,
+                                      Vec<Entry> &out) const
 {
     uint32_t ridx = term_rank(node);
-    uint32_t off = rd_u24(poff3_ + ridx * 3u);
-    const uint8_t *p = payload_ + off;
+    const uint8_t *p = term_payload_ptr(ridx);
+    Str prev_rd;
     for (;;) {
         uint8_t b0 = *p++;
         uint8_t b1 = *p++;
@@ -465,8 +536,8 @@ void LexiconView::append_node_records(uint32_t node, uint32_t start, uint32_t en
         e.join = (b0 >> 5) & 3u;
         e.cost = b1 & 15u;
         e.context = b2;
-        decode_kana_bytes(p, e.reading);
-        while (!(*p++ & 0x80u)) {}
+        decode_record_reading(text + start, size_t(end - start), b1, p, prev_rd, e.reading);
+        prev_rd = e.reading;
         out.push_back(std::move(e));
         if ((b0 & 0x80u) == 0)
             break;
@@ -474,7 +545,7 @@ void LexiconView::append_node_records(uint32_t node, uint32_t start, uint32_t en
 }
 
 void LexiconView::matches(const char32_t *text, size_t n, size_t start,
-                          std::vector<Entry> &out) const
+                          Vec<Entry> &out) const
 {
     uint32_t node = 0;
     for (size_t i = start; i < n; i++) {
@@ -483,17 +554,17 @@ void LexiconView::matches(const char32_t *text, size_t n, size_t start,
             break;
         node = uint32_t(nxt);
         if (is_terminal(node)) {
-            append_node_records(node, uint32_t(start), uint32_t(i + 1), out);
+            append_node_records(node, text, uint32_t(start), uint32_t(i + 1), out);
         }
     }
 }
 
-std::string LexiconView::base_reading(char32_t c) const
+Str LexiconView::base_reading(char32_t c) const
 {
     int idx = bsearch_u32(bases_cp_, n_bases_, uint32_t(c));
     if (idx < 0)
         return {};
-    std::string out;
+    Str out;
     decode_kana_bytes(bases_pool_ + bases_off_[idx], out);
     return out;
 }
@@ -506,7 +577,6 @@ uint16_t LexiconView::mixed_accent(const char32_t *word2, const Entry &e) const
         return e.accent;
     }
     char32_t kana[8];
-    uint8_t ids[8];
     size_t n = e.reading.size() / 3;
     const auto *u = reinterpret_cast<const uint8_t *>(e.reading.data());
     size_t pos = 0;
@@ -515,7 +585,6 @@ uint16_t LexiconView::mixed_accent(const char32_t *word2, const Entry &e) const
         if (!decode_utf8_one(u, e.reading.size(), pos, c) || c < U'ァ' || c > U'ヶ')
             return e.accent;
         kana[i] = c - 0x60u;
-        ids[i] = uint8_t(c - 0x30A0u);
     }
     auto votes = [&](const char32_t *form, size_t flen) -> uint16_t {
         uint32_t node = 0;
@@ -528,29 +597,18 @@ uint16_t LexiconView::mixed_accent(const char32_t *word2, const Entry &e) const
         if (!is_terminal(node))
             return 0;
         uint32_t ridx = term_rank(node);
-        const uint8_t *p = payload_ + rd_u24(poff3_ + ridx * 3u);
+        const uint8_t *p = term_payload_ptr(ridx);
         uint16_t mask = 0;
+        Str prev_rd, cur_rd;
         for (;;) {
             uint8_t b0 = *p++;
-            uint8_t b1 = *p++; (void)b1;
+            uint8_t b1 = *p++;
             uint8_t b2 = *p++;
             uint16_t acc = b0 & 31u;
             uint8_t join = (b0 >> 5) & 3u;
-            const uint8_t *rp = p;
-            size_t rlen = 0;
-            bool match = (join == e.join && b2 == e.context);
-            for (;;) {
-                uint8_t raw = *p++;
-                if (match) {
-                    if (rlen >= n || (raw & 0x7Fu) != ids[rlen])
-                        match = false;
-                }
-                rlen++;
-                if (raw & 0x80u)
-                    break;
-            }
-            (void)rp;
-            if (match && rlen == n && acc < 16)
+            decode_record_reading(form, flen, b1, p, prev_rd, cur_rd);
+            prev_rd = cur_rd;
+            if (join == e.join && b2 == e.context && cur_rd == e.reading && acc < 16)
                 mask |= uint16_t(1u << acc);
             if ((b0 & 0x80u) == 0)
                 break;
