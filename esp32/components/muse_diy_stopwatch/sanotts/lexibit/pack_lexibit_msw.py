@@ -627,14 +627,16 @@ def pack_lexicon_section(
         for line in words_tsv_path.read_text(encoding="utf-8").splitlines()[1:]:
             if "\t" in line:
                 en_keep.add(line.split("\t", 1)[0].strip().lower())
-    # Always include key StopWatch / tech EN words if present in dictionary.lyx
+    # Keep key tech/acronym entries with natural Japanese readings & trained accents.
+    # (battery/stopwatch fall through to msw_en_words for バッテリー/ストップウォッチ;
+    #  OTA/NG fall through to letter-by-letter オーティーエー/エヌジー instead of オータ/エング.)
     en_core = {
-        "wi-fi", "wifi", "fi", "github", "bluetooth", "stopwatch", "muse", "iphone",
-        "python", "rust", "google", "battery", "push", "pull", "json", "yaml",
+        "wifi", "github", "bluetooth", "muse", "iphone",
+        "python", "rust", "google", "push", "pull", "json", "yaml",
         "wasm", "claude", "gemini", "openai", "macos", "linux", "android",
         "ai", "api", "usb", "cpu", "gpu", "ram", "rom", "led", "lcd", "gps",
-        "pdf", "url", "sdk", "ota", "ble", "tts", "asr", "pcm", "wav", "mp3",
-        "ok", "ng", "pc", "tv", "os", "id", "ip", "ui", "ux",
+        "pdf", "url", "sdk", "ble", "tts", "asr", "pcm", "wav",
+        "ok", "pc", "tv", "os", "id", "ip", "ui", "ux",
         "thank you", "hello", "sorry", "please", "timer", "weather", "update",
     }
     en_keep.update(en_core)

@@ -16,7 +16,7 @@ preserved unchanged. Both `lexibit_data` and `chibi_model` are listed in
 `lexibit-fast-msw.bin` (`LXB1` flash-mmap container) packs:
 - Pre-factored, row-aligned Q4/Q8 weights from `lexibit-yomi-fast.lbq` (`LBQ9`, 653.9 KiB)
 - Static flash-mmap tables (`vocab`, `slash`, `reading.bin`, 257.8 KiB)
-- Compressed LOUDS flash-mmap lexicon (**63,948 surfaces / 83,850 records**, 816.2 KiB)
+- Compressed LOUDS flash-mmap lexicon (**63,954 surfaces / 83,859 records**, 816.2 KiB)
 
 Download `lexibit-yomi-fast.lbq` and `dictionary.lyx` from
 https://huggingface.co/sizumita/lexibit-yomi (CC BY-SA 4.0) and the static
