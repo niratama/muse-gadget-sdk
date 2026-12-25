@@ -543,11 +543,58 @@ static bool is_end(const char *p)
            *p == '\n';
 }
 
+static size_t utf8_chars(const char *s, size_t n)
+{
+    size_t c = 0;
+    for (size_t i = 0; i < n; i += utf8_len((unsigned char)s[i])) c++;
+    return c;
+}
+
+#define SAY_SOFT_SPLIT_CHARS 42
+#define SAY_MIN_HALF_CHARS   10
+
+static size_t find_comma_split(const char *text, size_t n)
+{
+    size_t best = 0;
+    size_t target = (n * 45) / 100; /* slightly earlier first chunk lowers time-to-first-audio */
+    for (size_t i = 0; i < n; ) {
+        size_t adv = 0;
+        if (i + 3 <= n && !strncmp(text + i, "、", 3)) {
+            adv = 3;
+        } else if (i + 2 <= n && text[i] == ',' && text[i + 1] == ' ') {
+            adv = 2;
+        }
+        if (adv) {
+            size_t cut = i + adv;
+            if (utf8_chars(text, cut) >= SAY_MIN_HALF_CHARS &&
+                utf8_chars(text + cut, n - cut) >= SAY_MIN_HALF_CHARS) {
+                if (best == 0 || labs((long)cut - (long)target) < labs((long)best - (long)target)) {
+                    best = cut;
+                }
+            }
+            i = cut;
+        } else {
+            i += utf8_len((unsigned char)text[i]);
+        }
+    }
+    return best;
+}
+
 static sy_t say_unit(char *text, size_t n, work_t *w, int depth, int *spoken)
 {
     while (n && (text[n - 1] == ' ' || text[n - 1] == '\n' || text[n - 1] == '\r')) n--;
     while (n && (*text == ' ' || *text == '\n' || *text == '\r')) { text++; n--; }
     if (!n) return SY_OK;
+
+    /* Proactively split long comma-bearing sentences so time-to-first-audio stays snappy. */
+    if (depth < 4 && utf8_chars(text, n) > SAY_SOFT_SPLIT_CHARS) {
+        size_t cut = find_comma_split(text, n);
+        if (cut > 0) {
+            sy_t a = say_unit(text, cut, w, depth + 1, spoken);
+            if (a == SY_STOPPED) return a;
+            return say_unit(text + cut, n - cut, w, depth + 1, spoken);
+        }
+    }
 
     stats_t st;
     sy_t r = synth(text, n, w, say_sink, &st);
@@ -635,9 +682,56 @@ static bool start_task(TaskFunction_t fn, char *text)
 static void clean_reply(char *s)
 {
     char *o = s;
+    bool line_start = true;
     for (const char *p = s; *p;) {
+        /* Skip fenced code blocks ```...``` */
+        if (!strncmp(p, "```", 3)) {
+            const char *end = strstr(p + 3, "```");
+            p = end ? (end + 3) : (p + strlen(p));
+            if (o > s && o[-1] != ' ' && o[-1] != '\n') *o++ = ' ';
+            continue;
+        }
+        /* Strip leading bullet markers (- , + , * ) and horizontal rules (---) at line start */
+        if (line_start) {
+            while (*p == ' ' || *p == '\t') p++;
+            if ((p[0] == '-' || p[0] == '+' || p[0] == '*') && p[1] == ' ') {
+                p += 2;
+                line_start = false;
+                continue;
+            }
+            if (!strncmp(p, "---", 3) || !strncmp(p, "===", 3)) {
+                while (*p && *p != '\n') p++;
+                continue;
+            }
+            line_start = false;
+        }
+        /* Markdown link [label](https://...) -> label */
+        if (*p == '[') {
+            const char *rb = strchr(p + 1, ']');
+            if (rb && rb[1] == '(') {
+                const char *rp = strchr(rb + 2, ')');
+                if (rp && (!strncmp(rb + 2, "http://", 7) || !strncmp(rb + 2, "https://", 8) ||
+                           !strncmp(rb + 2, "file://", 7) || rb[2] == '/' || rb[2] == '#')) {
+                    for (const char *q = p + 1; q < rb;) {
+                        size_t k = utf8_len((unsigned char)*q);
+                        if (k == 4 || strchr("*#`|>_~", *q)) {
+                            for (size_t j = 0; j < k && q < rb; j++) q++;
+                        } else {
+                            for (size_t j = 0; j < k && q < rb; j++) *o++ = *q++;
+                        }
+                    }
+                    p = rp + 1;
+                    continue;
+                }
+            }
+        }
         if (!strncmp(p, "http://", 7) || !strncmp(p, "https://", 8)) {
-            while (*p && *p != ' ' && *p != '\n' && (unsigned char)*p < 0x80) p++;
+            while (*p && *p != ' ' && *p != '\n' && *p != ')' && (unsigned char)*p < 0x80) p++;
+            continue;
+        }
+        if (*p == '\n' || *p == '\r') {
+            *o++ = *p++;
+            line_start = true;
             continue;
         }
         size_t k = utf8_len((unsigned char)*p);

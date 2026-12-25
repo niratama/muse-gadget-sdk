@@ -1,22 +1,41 @@
-# TTS models and dictionary (not in git)
+# TTS models and LexiBit-Yomi frontend data (not in git)
 
-The firmware flashes three binary files from this folder into their own
-partitions (see `../CMakeLists.txt` and `esp32/partitions_musestopwatch.csv`):
+On `exp/lexibit-yomi`, the firmware flashes two binary files from this folder
+into their own partitions (see `../CMakeLists.txt` and
+`esp32/partitions_musestopwatch.csv`):
 
-1. **`voice-v4-int8.bin`** (654,032 bytes) → `sano_model` (`0x830000`, 640 KiB)
-2. **`k1-dict-44000-2mb.bin`** (977,456 bytes) → `sano_dict` (`0x8D0000`, 960 KiB, shared by both `chibi-tts` and `sanoTTS-jp`)
-3. **`chibi-yamato-distill.bin`** (2,210,368 bytes) → `chibi_model` (`0x9C0000`, 2.25 MiB, default TTS engine)
+1. **`lexibit-fast-msw.bin`** (1,769,472 bytes) → `lexibit_data` (`0x830000`, 1,728 KiB)
+2. **`chibi-yamato-distill.bin`** (2,210,368 bytes) → `chibi_model` (`0x9E0000`, 2,176 KiB)
 
-## 1. sanoTTS-jp model and OpenJTalk dictionary
+Dual-OTA (`ota_0` / `ota_1`, 4 MiB each) and `msw_font` (`0xC00000`, 4 MiB) are
+preserved unchanged. Both `lexibit_data` and `chibi_model` are listed in
+`MUSE_KEEP_PARTITIONS` (`muse_owner_keys.h`).
 
-Both `voice-v4-int8.bin` and `k1-dict-44000-2mb.bin` come from the official
-sanoTTS-jp v1.2.0 release:
-https://github.com/ayutaz/sanoTTS-jp/releases/tag/v1.2.0
+## 1. LexiBit-Yomi Fast container (`lexibit-fast-msw.bin`)
 
-The model is not under the MIT license (see `../upstream/LICENSE-MODEL.md`),
-so this repository does not carry the files. Download them from the release
-and place them here before building. The NOTICE files here give the dictionary
-and Open JTalk notices.
+`lexibit-fast-msw.bin` (`LXB1` flash-mmap container) packs:
+- Pre-factored, row-aligned Q4/Q8 weights from `lexibit-yomi-fast.lbq` (`LBQ9`, 653.9 KiB)
+- Static flash-mmap tables (`vocab`, `slash`, `reading.bin`, 257.8 KiB)
+- Compressed LOUDS flash-mmap lexicon (**63,948 surfaces / 83,850 records**, 816.2 KiB)
+
+Download `lexibit-yomi-fast.lbq` and `dictionary.lyx` from
+https://huggingface.co/sizumita/lexibit-yomi (CC BY-SA 4.0) and the static
+tables (`runtime/data/{vocab.xz,slash.xz,reading.bin}`) from
+https://github.com/sizumita/lexibit-yomi (Apache-2.0), then run:
+
+```sh
+python ../lexibit/pack_lexibit_msw.py \
+  --dict /path/to/dictionary.lyx \
+  --model /path/to/lexibit-yomi-fast.lbq \
+  --runtime-data /path/to/lexibit-yomi/runtime/data \
+  -o lexibit-fast-msw.bin
+```
+
+English words outside the core lexicon are covered by the Apache-2.0
+`../en_words/` front-coded dictionary (8,932 entries, 75.2 KiB in `.rodata`,
+derived from `simulacra-inc/chibi-yomi` `words.tsv`). See
+`../lexibit/NOTICE-lexibit.txt` and `../en_words/NOTICE-en-words.txt` for full
+attribution and licenses.
 
 ## 2. chibi-tts distilled model (`chibi-yamato-distill.bin` / `chibi-ailog-distill.bin`)
 
@@ -46,4 +65,4 @@ python ../chibi/pack_chibi_distill.py \
 
 Because all `chibi-tts-small` voices share the exact same layout offsets and
 `phase_depth` is stored in the `CHB1` header, voices can be swapped at any time
-by flashing only the `chibi_model` partition (`0x9C0000`).
+by flashing only the `chibi_model` partition (`0x9E0000`).

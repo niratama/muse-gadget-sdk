@@ -1,4 +1,5 @@
-# museStopWatch: partitions_muse.csv plus the sanoTTS-jp model, dictionary, and Noto JP font.
+# museStopWatch (exp/lexibit-yomi): partitions_muse.csv plus LexiBit-Yomi Fast,
+# distilled chibi-tts model, and Noto JP font.
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,9 +16,8 @@
 
 # Name,    Type, SubType, Offset,   Size,    Flags
 # Boards with the full UI (16 MB+ flash). Dual-OTA with rollback.
-# sano_model, sano_dict, and msw_font keep the exact offsets used by existing
-# StopWatch flashes and are listed in MUSE_KEEP_PARTITIONS (muse_owner_keys.h)
-# so owner_data.c preserves them across pairing/owner changes.
+# lexibit_data, chibi_model, and msw_font are listed in MUSE_KEEP_PARTITIONS
+# (muse_owner_keys.h) so owner_data.c preserves them across pairing/owner changes.
 nvs,       data, nvs,     0x11000,  0xC000,
 otadata,   data, ota,     0x1D000,  0x2000,
 phy_init,  data, phy,     0x1F000,  0x1000,
