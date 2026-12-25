@@ -43,8 +43,13 @@ static void msw_build_wake_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_msw_wake = page(tile, "Wake word", true, &list);
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    msw_jp_note(list, COLOR_DIM,
+                "「ねぇ、ごま」と言うと、ボタンを押さずにボイスノートで話し始めます。");
+#else
     msw_jp_note(list, COLOR_DIM,
                 "「Hey Muse」と言うと、ボタンを押さずにボイスノートで話し始めます。");
+#endif
     for (int i = 0; i < MSW_WAKE_CHOICES; i++) {
         row(list, NULL, MSW_WAKE_NAMES[i], &s_msw_wake_checks[i],
             msw_on_wake_choice, (void *)(intptr_t)i);

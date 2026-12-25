@@ -604,13 +604,16 @@ static sy_t say_unit(char *text, size_t n, work_t *w, int depth, int *spoken)
     }
     if (r == SY_TOO_LONG && depth < 6 && n > 6) {
         size_t best = 0, mid = n / 2;
-        for (size_t i = 0; i + 3 <= n; i += utf8_len((unsigned char)text[i])) {
+        for (size_t i = 0; i + 3 < n; i += utf8_len((unsigned char)text[i])) {
             if (!strncmp(text + i, "、", 3) && (best == 0 || labs((long)i - (long)mid) < labs((long)best - (long)mid))) {
                 best = i + 3;
             }
         }
-        if (!best) {
+        if (!best || best >= n) {
             for (best = mid; best < n && (text[best] & 0xC0) == 0x80; best++) {}
+        }
+        if (best == 0 || best >= n) {
+            return r;
         }
         sy_t a = say_unit(text, best, w, depth + 1, spoken);
         if (a == SY_STOPPED) return a;

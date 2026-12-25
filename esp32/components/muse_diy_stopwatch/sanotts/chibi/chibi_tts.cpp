@@ -1277,11 +1277,13 @@ int chibi_map_saan_ids(const int32_t *saan_ids, int n_saan_ids,
             if (morae[end].fall && drop < 0)
                 drop = end;
         } while (!morae[end++].sep && end < nMora);
+        bool nextIsBoundary = (end == nMora) || (morae[end - 1].sep == 5);
         if (drop == end - 1)
             drop = -1;
         for (int j = start; j < end; j++) {
             bool high = (drop == start) ? (j == start) : (j > start && (drop < 0 || j <= drop));
-            pitch[j] = uint8_t((j == drop || (j == end - 1 && morae[j].fall)) ? 3 : (high ? 2 : 1));
+            bool isEndFall = (j == end - 1 && morae[j].fall && !(nextIsBoundary && (end - start) > 1));
+            pitch[j] = uint8_t((j == drop || isEndFall) ? 3 : (high ? 2 : 1));
         }
         start = end;
     }

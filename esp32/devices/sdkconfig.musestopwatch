@@ -28,6 +28,7 @@ CONFIG_MUSE_REALTIME_VOICE=y
 # museStopWatch: enable upstream ExecuTorch "Hey Muse" wake word (opt-in at runtime, off by default).
 # Mirrors devices/sdkconfig.muse-wakeword so internal RAM stays above Link's 16 KB DMA floor.
 CONFIG_MUSE_WAKEWORD_ENABLE=y
+CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 # CONFIG_ET_OPTIMIZE_SIZE is not set
 # CONFIG_ET_ENABLE_LOGGING is not set

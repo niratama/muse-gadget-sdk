@@ -2235,6 +2235,15 @@ static bool finish_note(void)
 #endif
 #if HOLD_NOTES
     if (s_rec) {
+        if (s_rec_n > 0 && s_rec_n < MAX_FRAMES) {
+            /* Release the unused tail of the 15s offline buffer before the
+             * reply runs so local TTS (msw_tts) has PSRAM headroom. */
+            int16_t *shrunk = heap_caps_realloc(s_rec, s_rec_n * sizeof(int16_t),
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (shrunk) {
+                s_rec = shrunk;
+            }
+        }
         bool fed = false, interrupted = false;
         delivered = false;
         if (s_live && s_sent == s_rec_n && !hands_free_off()) {

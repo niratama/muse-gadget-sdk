@@ -15,11 +15,23 @@
  */
 
 #include "ww_detector.h"
+#include "sdkconfig.h"
 
 #include <string.h>
 
 float ww_detector_cutoff(ww_sensitivity_t sensitivity)
 {
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    switch (sensitivity) {
+    case WW_SENSITIVITY_LOW:
+        return 0.85f;
+    case WW_SENSITIVITY_HIGH:
+        return 0.55f;
+    case WW_SENSITIVITY_DEFAULT:
+    default:
+        return 0.72f;
+    }
+#else
     switch (sensitivity) {
     case WW_SENSITIVITY_LOW:
         return 0.26f;
@@ -29,6 +41,7 @@ float ww_detector_cutoff(ww_sensitivity_t sensitivity)
     default:
         return 0.22f;
     }
+#endif
 }
 
 void ww_detector_init(ww_detector_t *detector, ww_sensitivity_t sensitivity)

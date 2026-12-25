@@ -548,7 +548,11 @@ static const muse_lang_entry_t STATUS[] = {
 static const muse_lang_entry_t MESSAGES[] = {
     /* Voice path & wake word */
     { "Waking up...", "起動しています..." },
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    { "HEY MUSE HEARD - SPEAK NOW", "「ねぇ、ごま」を検出・どうぞ" },
+#else
     { "HEY MUSE HEARD - SPEAK NOW", "Hey Muse を検出・どうぞ" },
+#endif
     { "LISTENING...", "聞いています..." },
     { "Recording...", "録音中..." },
     { "LISTENING %.1fs", "録音中 %.1fs" },
@@ -705,8 +709,13 @@ static const muse_lang_entry_t MENU[] = {
     { "Mic level", "マイク入力" },
     { "Talk at arm's length: the bar should reach green (-30 to -15 dBFS) without going orange.",
       "腕を伸ばした距離で話したとき、バーが緑 (-30〜-15 dBFS) に届きオレンジにならない程度が目安です。" },
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    { "Listens for \"Hey Muse\" (Off / Screen on / Screen on + USB).",
+      "「ねぇ、ごま」でハンズフリー起動します（オフ / 画面点灯中のみ / 点灯中+USB）。" },
+#else
     { "Listens for \"Hey Muse\" (Off / Screen on / Screen on + USB).",
       "「Hey Muse」でハンズフリー起動します（オフ / 画面点灯中 / 点灯中+USB）。" },
+#endif
     { "Vibration", "バイブレーション" },
     { "Vibrate to talk", "聞き取り時に振動" },
     { "A short buzz when Muse starts listening.", "聞き取り開始時に短く振動します。" },
