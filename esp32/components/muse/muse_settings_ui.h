@@ -28,6 +28,10 @@
  */
 
 void muse_settings_ui_build(lv_obj_t *tile);
+/* museStopWatch: Chat list tile (swipe right from Face). Call after muse_settings_ui_build(). */
+void muse_settings_ui_build_chats(lv_obj_t *tile);
+void muse_settings_ui_tick_chats(bool visible);
+bool muse_settings_ui_chats_in_subpage(void);
 
 /* Call periodically from the LVGL task; `visible` = settings tile is showing. */
 void muse_settings_ui_tick(bool visible);

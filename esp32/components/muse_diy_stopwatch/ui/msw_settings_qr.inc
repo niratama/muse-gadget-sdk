@@ -240,9 +240,6 @@ static const page_t MSW_QR = { &s_qr, msw_build_qr_page, NULL };
 
 static void msw_tick_qr(void)
 {
-    if (msw_tick_side()) {
-        return;
-    }
     msw_tick_avatar();
     msw_tick_wake();
     if (s_current == s_qr_show && s_qr_show) {
@@ -269,7 +266,6 @@ static void msw_tick_qr(void)
 /* drop() hook: forget our pages when Settings deletes them. */
 static void msw_forget_page(lv_obj_t *p)
 {
-    msw_side_forget(p);
     msw_forget_avatar(p);
     msw_forget_wake(p);
     if (p == s_wifi) {
@@ -289,9 +285,6 @@ static void msw_forget_page(lv_obj_t *p)
  * goes home (go_back) and takes the hidden display page with it. */
 static bool msw_go_back(void)
 {
-    if (msw_side_back()) {
-        return true;
-    }
     if (msw_wake_back()) {
         return true;
     }

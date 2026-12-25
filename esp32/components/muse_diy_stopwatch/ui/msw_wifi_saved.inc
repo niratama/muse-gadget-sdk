@@ -101,9 +101,6 @@ static void msw_saved_row(lv_obj_t *list, int i, const char *ssid)
 /* Called first by the page's swipe handler: true if it took the swipe. */
 static bool msw_saved_gesture(void)
 {
-    if (msw_side_gesture()) {   /* Settings > Muse > Side chat */
-        return true;
-    }
     if (s_current != s_wifi || !s_wifi) {
         return false;
     }

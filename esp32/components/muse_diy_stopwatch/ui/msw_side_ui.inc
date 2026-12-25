@@ -1,20 +1,18 @@
 /*
- * museStopWatch: Settings > Muse > Side chat, and the confirm dialog and red x
- * that it shares with the saved networks (msw_wifi_saved.inc). Included by
- * muse_settings_ui.c to use its page helpers.
+ * museStopWatch: Chat list tile (swipe right from Face), and the confirm
+ * dialog and red x that it shares with the saved networks (msw_wifi_saved.inc).
+ * Included by muse_settings_ui.c to use its page helpers.
  *
  *   Main chat                 tap: talk in the main chat
  *   Side 1, Side 2, ...       tap: talk in that side chat
- *                             swipe left / long press: red x, then ask and forget
- *   + New side chat           make one and switch to it
+ *                             long press: red x, then ask and forget
+ *   Refresh list              ask Muse for the side-chat list
+ *   + Add side chat           make one and switch to it
  *
- * Back goes to the Muse page. The list lives in msw_side.c.
+ * Swipe left returns to the Face tile. The list lives in msw_side.c.
  */
 #include "esp_attr.h"
 #include "msw_side.h"
-
-static void build_muse_page(lv_obj_t *tile);
-static void tick_muse(void);
 
 /* ---------- confirm dialog ---------- */
 
@@ -83,16 +81,15 @@ static lv_obj_t *msw_x_button(lv_obj_t *card, lv_event_cb_t cb, void *user)
     return x;
 }
 
-/* ---------- Side chat page ---------- */
+/* ---------- Chat list tile (left of Face) ---------- */
 
-static lv_obj_t *s_side, *s_side_rows, *s_side_main_val, *s_side_sync_btn, *s_side_sync_lbl, *s_side_new_btn, *s_side_state;
-static lv_obj_t *s_side_cards[MSW_SIDE_MAX], *s_side_vals[MSW_SIDE_MAX], *s_side_x[MSW_SIDE_MAX];
+static lv_obj_t *s_side_rows, *s_side_main_val, *s_side_sync_btn, *s_side_sync_lbl, *s_side_new_btn, *s_side_state;
+static lv_obj_t *s_side_vals[MSW_SIDE_MAX], *s_side_x[MSW_SIDE_MAX];
 static EXT_RAM_BSS_ATTR msw_side_t s_side_shown[MSW_SIDE_MAX];   /* as listed */
 static int s_side_n = -1;                        /* -1 before the first fill */
 static int s_side_shown_x = -1;
 static char s_side_ask_id[MSW_SIDE_ID_LEN + 1];
-static lv_obj_t *s_muse_side, *s_home_side;     /* rows on the Muse and Settings home pages */
-static bool s_side_from_home;                    /* true when opened from Settings home */
+static bool s_side_was_visible;
 
 static void msw_side_show_x(int i)
 {
@@ -113,6 +110,8 @@ static void msw_side_ask_no(lv_event_t *e)
     }
 }
 
+static void msw_tick_side(void);
+
 static void msw_side_ask_yes(lv_event_t *e)
 {
     /* By ID: the Web page may have changed the list meanwhile. */
@@ -121,6 +120,7 @@ static void msw_side_ask_yes(lv_event_t *e)
         msw_side_delete(i);
     }
     msw_side_ask_no(e);
+    msw_tick_side();
 }
 
 static void msw_side_on_x(lv_event_t *e)
@@ -134,8 +134,6 @@ static void msw_side_on_x(lv_event_t *e)
     snprintf(text, sizeof(text), "「%s」を一覧から削除しますか？\nMuse 側の会話は残ります。", s_side_shown[i].name);
     msw_dialog(text, "削除", msw_side_ask_yes, msw_side_ask_no);
 }
-
-static bool msw_tick_side(void);
 
 static void msw_side_on_main(lv_event_t *e)
 {
@@ -176,6 +174,7 @@ static void msw_side_on_id_done(const char *text)
     s_side_said = i == MSW_SIDE_BAD_ID ? "セッション ID の形式が違います。\n8-4-4-4-12 の 36 文字です。"
                   : i < 0              ? "追加できませんでした。"
                                        : "";
+    msw_tick_side();
 }
 
 static void msw_side_on_sync(lv_event_t *e)
@@ -223,15 +222,17 @@ static void msw_side_rebuild(void)
         lv_obj_remove_event_cb(card_row, msw_side_on_row);   /* row() set it for CLICKED */
         lv_obj_add_event_cb(card_row, msw_side_on_row, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
         lv_obj_add_event_cb(card_row, msw_side_on_row, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
-        s_side_cards[i] = card_row;
         s_side_x[i] = msw_x_button(card_row, msw_side_on_x, (void *)(intptr_t)i);
     }
 }
 
 static void msw_build_side_page(lv_obj_t *tile)
 {
+    s_side_tile = tile;
     lv_obj_t *list;
-    s_side = page(tile, "SIDE CHAT", true, &list);
+    s_side = page(tile, "Chats", false, &list);
+    lv_obj_remove_flag(s_side, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_event_cb(s_side, on_gesture);
     s_side_n = -1;
     s_side_shown_x = -1;
     row(list, LV_SYMBOL_HOME, "Main chat", &s_side_main_val, msw_side_on_main, NULL);
@@ -243,28 +244,14 @@ static void msw_build_side_page(lv_obj_t *tile)
     note(list, "サイドチャットは、メインとは別の会話です。選んだ会話に話しかけ、返事もその会話から来ます。"
                "「一覧を更新」を押すと Muse からサイドチャット一覧を自動取得して更新します（32 件まで）。"
                "「サイドチャットを追加」で ID を空欄のまま決定すると新しく作り、最初に話しかけたときに Muse 側で始まります。"
-               "左にスワイプか長押しで一覧から削除できます。Muse 側の会話は消えません。");
+               "長押しで一覧から削除できます。Muse 側の会話は消えません。");
+    msw_tick_side();
 }
 
-static const page_t MSW_SIDE = { &s_side, msw_build_side_page, NULL };
-
-static void msw_on_side_from_home(lv_event_t *e)
+static void msw_tick_side(void)
 {
-    s_side_from_home = true;
-    on_nav(e);
-}
-
-static void msw_on_side_from_muse(lv_event_t *e)
-{
-    s_side_from_home = false;
-    on_nav(e);
-}
-
-/* True when the Side chat page is on screen (and was filled in). */
-static bool msw_tick_side(void)
-{
-    if (s_current != s_side || !s_side) {
-        return false;
+    if (!s_side) {
+        return;
     }
     msw_side_rebuild();
     int cur = msw_side_current();
@@ -298,92 +285,20 @@ static bool msw_tick_side(void)
                                                                        : COLOR_DIM;
     set_text(s_side_state, msg);
     lv_obj_set_style_text_color(s_side_state, lv_color_hex(col), 0);
-    return true;
 }
 
-/* The value of the Side chat rows on the Settings home and Muse pages. */
-static void msw_tick_side_label(lv_obj_t *lbl)
+static void msw_side_tick_tile(bool visible)
 {
-    if (!lbl) {
-        return;
-    }
-    msw_side_t sc;
-    int cur = msw_side_current();
-    set_text(lbl, cur >= 0 && msw_side_get(cur, &sc) ? sc.name : T("Main"));
-}
-
-static void msw_tick_muse_side(void)
-{
-    msw_tick_side_label(s_muse_side);
-}
-
-static void msw_tick_home_side(void)
-{
-    msw_tick_side_label(s_home_side);
-}
-
-/* Swipes on the page: true if one was taken. */
-static bool msw_side_gesture(void)
-{
-    if (s_current != s_side || !s_side) {
-        return false;
-    }
-    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-    if (dir == LV_DIR_RIGHT && s_side_shown_x >= 0) {
-        lv_indev_wait_release(lv_indev_active());
-        msw_side_show_x(-1);
-        return true;
-    }
-    if (dir != LV_DIR_LEFT) {
-        return false;
-    }
-    for (lv_obj_t *o = lv_indev_get_active_obj(); o; o = lv_obj_get_parent(o)) {
-        for (int i = 0; i < s_side_n; i++) {
-            if (o == s_side_cards[i]) {
-                lv_indev_wait_release(lv_indev_active());
-                msw_side_show_x(i);
-                return true;
-            }
+    if (visible) {
+        msw_tick_side();
+    } else if (s_side_was_visible) {
+        if (s_side_shown_x >= 0) {
+            msw_side_show_x(-1);
+        }
+        if (s_side_ask_id[0]) {
+            msw_dialog_close();
+            s_side_ask_id[0] = '\0';
         }
     }
-    return false;
-}
-
-/* Back from Side chat goes back to Settings home (if opened there) or Muse page. */
-static bool msw_side_back(void)
-{
-    if (s_current != s_side || !s_side) {
-        return false;
-    }
-    if (s_side_from_home) {
-        return false;   /* let go_back() return to Settings home */
-    }
-    if (!s_muse) {
-        build_muse_page(s_tile);
-    }
-    lv_obj_t *p = s_side;
-    show(s_muse);
-    drop(p);
-    tick_muse();
-    return true;
-}
-
-/* drop() hook. Leaving Settings from here drops the Muse page under it too. */
-static void msw_side_forget(lv_obj_t *p)
-{
-    if (p == s_side) {
-        s_side = NULL;
-        s_side_sync_btn = NULL;
-        s_side_sync_lbl = NULL;
-        s_side_n = -1;
-        s_side_shown_x = -1;
-        memset(s_side_cards, 0, sizeof(s_side_cards));
-        msw_dialog_close();
-        if (!s_side_from_home && s_muse && s_muse != s_current) {
-            drop(s_muse);
-        }
-    }
-    if (p == s_muse) {
-        s_muse_side = NULL;
-    }
+    s_side_was_visible = visible;
 }

@@ -265,6 +265,8 @@ static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearanc
 #endif
 static lv_obj_t *s_home, *s_wifi, *s_muse, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
 /* museStopWatch: QR, side chat, and saved Wi-Fi page hooks. */
+static lv_obj_t *s_side_tile, *s_side;
+static bool s_side_text_open;
 static void msw_forget_page(lv_obj_t *p);
 static void msw_drop_all(lv_obj_t *keep);
 static bool msw_go_back(void);
@@ -1141,7 +1143,7 @@ static void close_text(void);
 
 static void go_back(void)
 {
-    if (s_current == s_text) {
+    if (s_side_text_open || s_current == s_text) {
         close_text();
     } else if (msw_go_back()) {
         return;
@@ -1215,6 +1217,15 @@ static int text_field_w(void)
 static void close_text(void)
 {
     lv_textarea_set_text(s_text_ta, "");   /* don't leave secrets in the widget */
+    if (s_side_text_open) {
+        s_side_text_open = false;
+        if (s_side) {
+            lv_obj_remove_flag(s_side, LV_OBJ_FLAG_HIDDEN);
+        }
+        drop(s_text);
+        muse_ui_set_swipe_enabled(true);
+        return;
+    }
     show(s_text_back);
 }
 
@@ -1412,7 +1423,13 @@ static void build_text_page(lv_obj_t *tile)
 static void open_text(const char *title, const char *initial, bool password, int max_len, const char *hint,
                       text_done_cb_t done, lv_obj_t *back)
 {
-    if (!s_text) {
+    bool for_side = (s_side && back == s_side);
+    if (for_side) {
+        if (s_text) {
+            drop(s_text);
+        }
+        build_text_page(s_side_tile);
+    } else if (!s_text) {
         build_text_page(s_tile);
     }
     set_text(s_text_title, title);
@@ -1428,6 +1445,13 @@ static void open_text(const char *title, const char *initial, bool password, int
     }
     s_text_done = done;
     s_text_back = back;
+    if (for_side) {
+        s_side_text_open = true;
+        lv_obj_add_flag(s_side, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_text, LV_OBJ_FLAG_HIDDEN);
+        muse_ui_set_swipe_enabled(false);
+        return;
+    }
     show(s_text);
 }
 
@@ -2022,7 +2046,6 @@ static void build_muse_page(lv_obj_t *tile)
     row(list, NULL, "Device token", &s_muse_token, on_muse_token, NULL);
     row(list, NULL, "SDK token", &s_muse_sdk_token, on_muse_sdk_token, NULL);
     button(list, "Test connection", COLOR_ACCENT, on_muse_test, NULL);
-    row(list, LV_SYMBOL_LIST, "Side chat", &s_muse_side, msw_on_side_from_muse, (void *)&MSW_SIDE);   /* museStopWatch */
     note(list, "Pair with the Muse app to use your account; a device token here overrides it, and a long one is easier to send over Bluetooth. The VM ID picks one of your VMs. The SDK token is from gadgets.muse.ai; one set here replaces the firmware's. It shows as its length and the start of its SHA-256, never any of it. Reset pairing is on the Bluetooth page.");
 }
 
@@ -2082,7 +2105,6 @@ static void tick_muse(void)
         s_sdk_token_bad_us = 0;
         set_text(s_muse_sdk_token, sdk ? buf : "Not set");
     }
-    msw_tick_muse_side();   /* museStopWatch */
 }
 
 /* ---------- Bluetooth ---------- */
@@ -4168,7 +4190,7 @@ static void on_apps_sw(lv_event_t *e)
 static void msw_drop_all(lv_obj_t *keep)
 {
     lv_obj_t **const pages[] = {
-        &s_qr, &s_qr_show, &s_side, &s_msw_avatar,
+        &s_qr, &s_qr_show, &s_msw_avatar,
 #if CONFIG_MUSE_WAKEWORD_ENABLE
         &s_msw_wake,
 #endif
@@ -4185,7 +4207,6 @@ static void build_home(lv_obj_t *tile)
     lv_obj_t *list;
     s_home = page(tile, "Settings", false, &list);
     row(list, LV_SYMBOL_IMAGE, "QR", NULL, on_nav, (void *)&MSW_QR);   /* museStopWatch */
-    row(list, LV_SYMBOL_LIST, "Side chat", &s_home_side, msw_on_side_from_home, (void *)&MSW_SIDE);   /* museStopWatch */
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     icon_row(list, MUSE_ICON_MIC, "Wake word", &s_home_wake, msw_on_wake_from_home, (void *)&MSW_WAKE);   /* museStopWatch */
 #endif
@@ -4272,7 +4293,6 @@ static void tick_home(void)
     set_text(s_home_avatar, AVATAR_SOURCE_NAMES[avatar_source_choice()]);
 #endif
     msw_tick_home_avatar();   /* museStopWatch */
-    msw_tick_home_side();     /* museStopWatch */
     msw_tick_home_wake();     /* museStopWatch */
     sync_dev_row();
     muse_wifi_status_t w;
@@ -4602,9 +4622,24 @@ void muse_settings_ui_open(const char *name)
     }
 }
 
+void muse_settings_ui_build_chats(lv_obj_t *tile)
+{
+    msw_build_side_page(tile);
+}
+
+void muse_settings_ui_tick_chats(bool visible)
+{
+    msw_side_tick_tile(visible);
+}
+
+bool muse_settings_ui_chats_in_subpage(void)
+{
+    return s_side_text_open;
+}
+
 void muse_settings_ui_go_home(void)
 {
-    if (s_current == s_text) {
+    if (s_side_text_open || s_current == s_text) {
         close_text();
     }
     if (s_home && s_current != s_home) {

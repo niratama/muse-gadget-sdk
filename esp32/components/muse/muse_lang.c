@@ -639,6 +639,7 @@ static const muse_lang_entry_t MENU[] = {
     { "AP Mode off", "AP モードをオフ" },
     { "Side chat", "サイドチャット" },
     { "SIDE CHAT", "サイドチャット" },
+    { "Chats", "チャット一覧" },
     { "Main chat", "メインチャット" },
     { "Session ID", "セッション ID" },
     { LV_SYMBOL_REFRESH "  Refresh list", LV_SYMBOL_REFRESH "  一覧を更新" },
