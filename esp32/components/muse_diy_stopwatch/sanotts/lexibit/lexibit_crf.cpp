@@ -851,7 +851,8 @@ int phrases_to_chibi_tokens(const Vec<char32_t> &text, const Vec<Arc> &tokens,
             fms.push_back(std::move(m));
         }
         if (fms.empty()) continue;
-        clean.push_back({idx, std::move(fms), std::min<uint16_t>(acc, uint16_t(fms.size())), pause_before});
+        uint16_t clean_acc = std::min<uint16_t>(acc, uint16_t(fms.size()));
+        clean.push_back({idx, std::move(fms), clean_acc, pause_before});
     }
     if (clean.empty()) return 0;
 

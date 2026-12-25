@@ -541,7 +541,8 @@ bool en_camelcase_parts(const char32_t *word, size_t n, uint32_t base_off,
             size_t ps = cuts[a], pe = cuts[b], pl = pe - ps;
             Str rd;
             if (lookup_en_words_u32(word + ps, pl, rd)) {
-                parts.push_back({ps, pe, std::move(rd), loanword_accent(rd)});
+                uint16_t acc = loanword_accent(rd);
+                parts.push_back({ps, pe, std::move(rd), acc});
                 a = b;
                 matched = true;
                 break;
@@ -600,7 +601,8 @@ void latin_words(const Vec<char32_t> &text, Vec<Vec<Entry>> &hits, const Lexicon
             Str hkana;
             if (lookup_en_words_u32(text.data() + start, hend - start, hkana)) {
                 for (size_t k = start; k < hend; k++) hits[k].clear();
-                hits[start] = {make_entry(uint32_t(start), uint32_t(hend), std::move(hkana), loanword_accent(hkana))};
+                uint16_t acc = loanword_accent(hkana);
+                hits[start] = {make_entry(uint32_t(start), uint32_t(hend), std::move(hkana), acc)};
                 start = hend;
                 continue;
             }
