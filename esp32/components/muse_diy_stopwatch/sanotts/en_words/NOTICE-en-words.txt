@@ -1,0 +1,16 @@
+English-to-katakana pronunciation table (msw_en_words_data.h)
+
+Derived from:
+  simulacra-inc/chibi-yomi (words.tsv)
+  https://github.com/simulacra-inc/chibi-yomi
+  https://huggingface.co/simulacra-inc/chibi-yomi
+  License: Apache License 2.0
+
+Plus a small curated list of hyphenated, digit-mixed, and high-frequency tech
+terms maintained in gen_en_words.py.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0

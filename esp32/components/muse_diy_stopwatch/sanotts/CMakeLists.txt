@@ -13,9 +13,10 @@ set(LEXIBIT_SRCS
 idf_component_register(
     SRCS "${U}/saan_pcm.c"
          "chibi/chibi_tts.cpp"
+         "en_words/msw_en_words.c"
          ${LEXIBIT_SRCS}
          "msw_tts.c"
-    INCLUDE_DIRS "${U}" "chibi" "lexibit" "."
+    INCLUDE_DIRS "${U}" "chibi" "en_words" "lexibit" "."
     PRIV_REQUIRES esp_partition esp_timer spi_flash muse nvs_flash
 )
 

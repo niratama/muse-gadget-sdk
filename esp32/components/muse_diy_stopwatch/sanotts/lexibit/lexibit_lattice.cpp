@@ -5,6 +5,7 @@
  * Ported from sizumita/lexibit-yomi lattice.rs.
  */
 #include "lexibit_internal.h"
+#include "msw_en_words.h"
 
 #include <algorithm>
 #include <climits>
@@ -495,6 +496,81 @@ bool english_g2p(const char32_t *word, size_t n, std::string &res)
     return !res.empty();
 }
 
+bool lookup_en_words_u32(const char32_t *w, size_t n, std::string &out)
+{
+    if (n < 2 || n > 63) return false;
+    char low[64];
+    bool all_upper_alpha = true;
+    for (size_t i = 0; i < n; i++) {
+        char32_t c = w[i];
+        if (c < 0x20u || c > 0x7Eu) return false;
+        if (!is_ascii_upper(c)) all_upper_alpha = false;
+        low[i] = char(ascii_to_lower(c));
+    }
+    // Keep 2-3 letter ALL-CAPS acronyms (AI, USB, OS, ID, IT, CPU...) on LexiBit's letter/lex path.
+    if (n <= 3 && all_upper_alpha) return false;
+    char buf[256];
+    int r = msw_en_words_lookup(low, n, buf, sizeof(buf));
+    if (r <= 0) return false;
+    out.assign(buf, size_t(r));
+    return true;
+}
+
+bool en_camelcase_parts(const char32_t *word, size_t n, uint32_t base_off,
+                        std::vector<std::vector<Entry>> &hits, const LexiconView &lex)
+{
+    if (n < 5 || n > 63) return false;
+    size_t cuts[13];
+    int nseg = 0;
+    cuts[nseg++] = 0;
+    for (size_t i = 1; i < n && nseg < 12; i++) {
+        if ((is_ascii_lower(word[i - 1]) && is_ascii_upper(word[i])) ||
+            (is_ascii_upper(word[i - 1]) && is_ascii_upper(word[i]) && i + 1 < n && is_ascii_lower(word[i + 1]))) {
+            cuts[nseg++] = i;
+        }
+    }
+    if (nseg < 2) return false;
+    cuts[nseg] = n;
+
+    struct Part { size_t s, e; std::string kana; uint16_t acc; };
+    std::vector<Part> parts;
+    for (int a = 0; a < nseg;) {
+        bool matched = false;
+        for (int b = nseg; b > a; b--) {
+            if (a == 0 && b == nseg) continue;
+            size_t ps = cuts[a], pe = cuts[b], pl = pe - ps;
+            std::string rd;
+            if (lookup_en_words_u32(word + ps, pl, rd)) {
+                parts.push_back({ps, pe, std::move(rd), loanword_accent(rd)});
+                a = b;
+                matched = true;
+                break;
+            }
+            std::vector<char32_t> low(pl);
+            for (size_t k = 0; k < pl; k++) low[k] = ascii_to_lower(word[ps + k]);
+            std::vector<Entry> lm;
+            lex.matches(low.data(), pl, 0, lm);
+            for (const auto &e : lm) {
+                if ((e.end - e.start) == pl) {
+                    parts.push_back({ps, pe, e.reading, e.accent});
+                    a = b;
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) break;
+        }
+        if (!matched) return false;
+    }
+
+    for (size_t k = 0; k < n; k++) hits[base_off + k].clear();
+    for (auto &p : parts) {
+        hits[base_off + p.s] = {make_entry(base_off + uint32_t(p.s), base_off + uint32_t(p.e),
+                                           std::move(p.kana), p.acc)};
+    }
+    return true;
+}
+
 void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entry>> &hits, const LexiconView &lex)
 {
     size_t start = 0;
@@ -506,10 +582,50 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
         size_t end = start;
         while (end < text.size() && is_ascii_alpha(text[end]))
             end++;
+
+        // Hyphenated English compounds (e.g. "Wi-Fi", "e-mail", "real-time", "open-source")
+        if (end < text.size() && text[end] == U'-' && end + 1 < text.size() && is_ascii_alpha(text[end + 1])) {
+            size_t hend = end;
+            size_t seg_s[8], seg_e[8];
+            int nseg = 0;
+            seg_s[nseg] = start; seg_e[nseg] = end; nseg++;
+            while (hend < text.size() && text[hend] == U'-' && hend + 1 < text.size() &&
+                   is_ascii_alpha(text[hend + 1]) && nseg < 8) {
+                size_t ss = hend + 1;
+                size_t se = ss;
+                while (se < text.size() && is_ascii_alpha(text[se])) se++;
+                seg_s[nseg] = ss; seg_e[nseg] = se; nseg++;
+                hend = se;
+            }
+            std::string hkana;
+            if (lookup_en_words_u32(text.data() + start, hend - start, hkana)) {
+                for (size_t k = start; k < hend; k++) hits[k].clear();
+                hits[start] = {make_entry(uint32_t(start), uint32_t(hend), std::move(hkana), loanword_accent(hkana))};
+                start = hend;
+                continue;
+            }
+            std::string part_k[8];
+            bool all_ok = (nseg >= 2);
+            for (int si = 0; si < nseg && all_ok; si++) {
+                if (!lookup_en_words_u32(text.data() + seg_s[si], seg_e[si] - seg_s[si], part_k[si]))
+                    all_ok = false;
+            }
+            if (all_ok) {
+                for (size_t k = start; k < hend; k++) hits[k].clear();
+                for (int si = 0; si < nseg; si++) {
+                    uint32_t span_end = uint32_t((si + 1 < nseg) ? (seg_e[si] + 1) : seg_e[si]);
+                    uint16_t acc = loanword_accent(part_k[si]);
+                    hits[seg_s[si]] = {make_entry(uint32_t(seg_s[si]), span_end, std::move(part_k[si]), acc)};
+                }
+                start = hend;
+                continue;
+            }
+        }
+
         size_t wlen = end - start;
         const char32_t *word = text.data() + start;
 
-        // Multi-word English phrases (e.g. "Thank you" -> "サンキュー")
+        // Multi-word English phrases (e.g. "Thank you" -> "サンキュー", "Google Docs")
         if (end < text.size() && text[end] == U' ') {
             size_t mend = end;
             while (mend < text.size() && (is_ascii_alpha(text[mend]) || text[mend] == U' '))
@@ -544,6 +660,29 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
                     start += best_len;
                     continue;
                 }
+                // Fallback: longest multi-word phrase (up to 4 words) in msw_en_words
+                size_t w_ends[4];
+                int nw = 0;
+                size_t cur = start;
+                while (nw < 4 && cur < text.size() && is_ascii_alpha(text[cur])) {
+                    while (cur < text.size() && is_ascii_alpha(text[cur])) cur++;
+                    w_ends[nw++] = cur;
+                    if (cur + 1 < text.size() && text[cur] == U' ' && is_ascii_alpha(text[cur + 1])) cur++;
+                    else break;
+                }
+                bool ph_hit = false;
+                for (int k = nw; k >= 2; k--) {
+                    std::string pkana;
+                    if (lookup_en_words_u32(text.data() + start, w_ends[k - 1] - start, pkana)) {
+                        for (size_t j = start; j < w_ends[k - 1]; j++) hits[j].clear();
+                        uint16_t acc = loanword_accent(pkana);
+                        hits[start] = {make_entry(uint32_t(start), uint32_t(w_ends[k - 1]), std::move(pkana), acc)};
+                        start = w_ends[k - 1];
+                        ph_hit = true;
+                        break;
+                    }
+                }
+                if (ph_hit) continue;
             }
         }
 
@@ -581,9 +720,17 @@ void latin_words(const std::vector<char32_t> &text, std::vector<std::vector<Entr
                 }
             }
         }
+        if (group.empty()) {
+            std::string ekana;
+            if (lookup_en_words_u32(word, wlen, ekana)) {
+                uint16_t acc = loanword_accent(ekana);
+                group.push_back(make_entry(uint32_t(start), uint32_t(end), std::move(ekana), acc));
+            }
+        }
         if (!group.empty()) {
             hits[start] = std::move(group);
-        } else if (!latin_parts(word, wlen, uint32_t(start), hits, lex)) {
+        } else if (!latin_parts(word, wlen, uint32_t(start), hits, lex) &&
+                   !en_camelcase_parts(word, wlen, uint32_t(start), hits, lex)) {
             std::string rd;
             if (romaji_convert(word, wlen, rd)) {
                 hits[start] = {make_entry(uint32_t(start), uint32_t(end), std::move(rd))};
