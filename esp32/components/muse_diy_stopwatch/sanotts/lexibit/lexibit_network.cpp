@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#if __cplusplus >= 202002L
+#include <bit>
+#endif
 
 namespace lexibit {
 
@@ -52,14 +55,22 @@ inline TensorView parse_tensor(const uint8_t *p)
     return t;
 }
 
+inline float bits_to_f32(uint32_t bits)
+{
+#if __cplusplus >= 202002L
+    return std::bit_cast<float>(bits);
+#else
+    union { uint32_t u; float f; } v;
+    v.u = bits;
+    return v.f;
+#endif
+}
+
 inline float fp16_to_f32(uint16_t s)
 {
     if (s < 1024u)
         return float(s) * (1.0f / 16777216.0f);
-    uint32_t bits = (uint32_t(s) + (112u << 10)) << 13;
-    float f;
-    memcpy(&f, &bits, 4);
-    return f;
+    return bits_to_f32((uint32_t(s) + (112u << 10)) << 13);
 }
 
 inline int nearest_i(float x)
@@ -74,60 +85,96 @@ inline int nearest_i(float x)
 }
 
 template <int N>
-inline __attribute__((always_inline)) int dot_s8(const int8_t *a, const int8_t *b)
+inline void dot_s8_batch(const int8_t *w, const int8_t *x, size_t stride, size_t nb, int32_t *dots)
 {
-    static_assert(N % 16 == 0 && N >= 32);
-    int sum = 0;
+    static_assert(N == 64 || N == 32);
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
-    asm volatile("ee.zero.accx\n"
-                 "ee.vld.128.ip q0,%[a],16\n"
-                 "ee.vld.128.ip q1,%[b],16\n"
-                 "ee.vld.128.ip q2,%[a],16\n"
-                 "ee.vld.128.ip q3,%[b],16\n"
-                 ".rept %c[n]\n"
-                 "ee.vmulas.s8.accx.ld.ip q0,%[a],16,q0,q1\n"
-                 "ee.vld.128.ip q1,%[b],16\n"
-                 "ee.vmulas.s8.accx.ld.ip q2,%[a],16,q2,q3\n"
-                 "ee.vld.128.ip q3,%[b],16\n"
-                 ".endr\n"
-                 ".if %c[odd]\n"
-                 "ee.vmulas.s8.accx.ld.ip q0,%[a],16,q0,q1\n"
-                 "ee.vld.128.ip q1,%[b],16\n"
-                 ".endif\n"
-                 "ee.vmulas.s8.accx q2,q3\n"
-                 "ee.vmulas.s8.accx q0,q1\n"
-                 "nop\n nop\n rur.accx_0 %[sum]\n"
-                 : [sum] "=a"(sum), [a] "+&a"(a), [b] "+&a"(b)
-                 : [n] "i"(N / 32 - 1), [odd] "i"(N % 32)
-                 : "memory");
+    const int32_t step = int32_t(stride) - N;
+    int32_t cnt = int32_t(nb);
+    int32_t tmp = 0;
+    if constexpr (N == 64) {
+        asm volatile("ee.vld.128.ip q4,%[w],16\n"
+                     "ee.vld.128.ip q5,%[w],16\n"
+                     "ee.vld.128.ip q6,%[w],16\n"
+                     "ee.vld.128.ip q7,%[w],16\n"
+                     "1:\n"
+                     "ee.zero.accx\n"
+                     "ee.vld.128.ip q0,%[x],16\n"
+                     "ee.vld.128.ip q1,%[x],16\n"
+                     "ee.vmulas.s8.accx.ld.ip q2,%[x],16,q0,q4\n"
+                     "ee.vmulas.s8.accx.ld.ip q3,%[x],16,q1,q5\n"
+                     "ee.vmulas.s8.accx q2,q6\n"
+                     "ee.vmulas.s8.accx q3,q7\n"
+                     "add %[x],%[x],%[step]\n"
+                     "addi %[cnt],%[cnt],-1\n"
+                     "rur.accx_0 %[tmp]\n"
+                     "s32i %[tmp],%[dots],0\n"
+                     "addi %[dots],%[dots],4\n"
+                     "bnez %[cnt],1b\n"
+                     : [w] "+&a"(w), [x] "+&a"(x), [cnt] "+&a"(cnt), [dots] "+&a"(dots), [tmp] "=&a"(tmp)
+                     : [step] "a"(step)
+                     : "memory");
+    } else {
+        asm volatile("ee.vld.128.ip q4,%[w],16\n"
+                     "ee.vld.128.ip q5,%[w],16\n"
+                     "1:\n"
+                     "ee.zero.accx\n"
+                     "ee.vld.128.ip q0,%[x],16\n"
+                     "ee.vld.128.ip q1,%[x],16\n"
+                     "ee.vmulas.s8.accx q0,q4\n"
+                     "ee.vmulas.s8.accx q1,q5\n"
+                     "add %[x],%[x],%[step]\n"
+                     "addi %[cnt],%[cnt],-1\n"
+                     "rur.accx_0 %[tmp]\n"
+                     "s32i %[tmp],%[dots],0\n"
+                     "addi %[dots],%[dots],4\n"
+                     "bnez %[cnt],1b\n"
+                     : [w] "+&a"(w), [x] "+&a"(x), [cnt] "+&a"(cnt), [dots] "+&a"(dots), [tmp] "=&a"(tmp)
+                     : [step] "a"(step)
+                     : "memory");
+    }
 #else
-    for (int i = 0; i < N; i++)
-        sum += int(a[i]) * int(b[i]);
+    for (size_t b = 0; b < nb; b++) {
+        const int8_t *xb = x + b * stride;
+        int32_t sum = 0;
+        for (int i = 0; i < N; i++)
+            sum += int32_t(xb[i]) * int32_t(w[i]);
+        dots[b] = sum;
+    }
 #endif
-    return sum;
 }
 
-// Fast lookup table unpacking 1 byte -> 2 signed 4-bit int8 values.
+// Compact 512-byte lookup table: 1 byte -> packed little-endian {lo_s8, hi_s8}
 struct NibbleLut {
-    int8_t pair[256][2];
-    constexpr NibbleLut() : pair{}
+    uint16_t pair16[256];
+    constexpr NibbleLut() : pair16{}
     {
         for (int b = 0; b < 256; b++) {
             int lo = b & 15; if (lo >= 8) lo -= 16;
             int hi = b >> 4; if (hi >= 8) hi -= 16;
-            pair[b][0] = int8_t(lo);
-            pair[b][1] = int8_t(hi);
+            pair16[b] = uint16_t(uint8_t(int8_t(lo))) | (uint16_t(uint8_t(int8_t(hi))) << 8);
         }
     }
+    inline int8_t lo(uint8_t b) const { return int8_t(pair16[b] & 0xFFu); }
+    inline int8_t hi(uint8_t b) const { return int8_t(pair16[b] >> 8); }
 };
 constexpr NibbleLut kNib{};
 
-inline void unpack_q4_64(const uint8_t *src32, int8_t *dst64)
+inline void unpack_q4_64(const uint8_t *src32, uint32_t *dst16)
 {
-    for (int i = 0; i < 32; i++) {
-        uint8_t b = src32[i];
-        dst64[2 * i]     = kNib.pair[b][0];
-        dst64[2 * i + 1] = kNib.pair[b][1];
+    if ((reinterpret_cast<uintptr_t>(src32) & 3u) == 0) {
+        const auto *s = reinterpret_cast<const uint32_t *>(src32);
+        for (int i = 0; i < 8; i++) {
+            uint32_t w = s[i];
+            dst16[2 * i]     = uint32_t(kNib.pair16[w & 0xFFu]) | (uint32_t(kNib.pair16[(w >> 8) & 0xFFu]) << 16);
+            dst16[2 * i + 1] = uint32_t(kNib.pair16[(w >> 16) & 0xFFu]) | (uint32_t(kNib.pair16[w >> 24]) << 16);
+        }
+    } else {
+        for (int i = 0; i < 8; i++) {
+            const uint8_t *p = src32 + i * 4;
+            dst16[2 * i]     = uint32_t(kNib.pair16[p[0]]) | (uint32_t(kNib.pair16[p[1]]) << 16);
+            dst16[2 * i + 1] = uint32_t(kNib.pair16[p[2]]) | (uint32_t(kNib.pair16[p[3]]) << 16);
+        }
     }
 }
 
@@ -144,8 +191,8 @@ void dequant_1d(const TensorView &t, float *dst)
             const uint8_t *p = t.data + base / 2u;
             for (size_t i = 0; i < lim; i += 2) {
                 uint8_t b = p[i / 2u];
-                dst[base + i] = float(kNib.pair[b][0]) * sc;
-                if (i + 1 < lim) dst[base + i + 1] = float(kNib.pair[b][1]) * sc;
+                dst[base + i] = float(kNib.lo(b)) * sc;
+                if (i + 1 < lim) dst[base + i + 1] = float(kNib.hi(b)) * sc;
             }
         } else {
             const int8_t *p = reinterpret_cast<const int8_t *>(t.data + base);
@@ -170,8 +217,8 @@ void add_row_scaled(const TensorView &t, size_t row, float weight, float *dst)
             const uint8_t *p = dat_row + base / 2u;
             for (size_t i = 0; i < lim; i += 2) {
                 uint8_t b = p[i / 2u];
-                dst[base + i] += float(kNib.pair[b][0]) * sc;
-                if (i + 1 < lim) dst[base + i + 1] += float(kNib.pair[b][1]) * sc;
+                dst[base + i] += float(kNib.lo(b)) * sc;
+                if (i + 1 < lim) dst[base + i + 1] += float(kNib.hi(b)) * sc;
             }
         } else {
             const int8_t *p = reinterpret_cast<const int8_t *>(dat_row + base);
@@ -181,9 +228,119 @@ void add_row_scaled(const TensorView &t, size_t row, float weight, float *dst)
     }
 }
 
+struct LinearTileBuf {
+    alignas(16) int8_t xq[2048];
+    union {
+        alignas(16) int8_t i8[64];
+        uint32_t u32[16];
+    } wbuf;
+    float x_scales[8][32];
+    float acc[32];
+    int32_t dots[32];
+    float bias[512];
+};
+
+// Isolated small-frame hot kernel so Xtensa GCC keeps locals in registers / short SP offsets.
+__attribute__((noinline))
+void linear_apply_int8(const TensorView &w, const float *x, size_t m, float *y, LinearTileBuf &tb)
+{
+    constexpr size_t kMaxTile = 32;
+    const size_t out_dim = w.rows;
+    const size_t in_dim = w.cols;
+    const size_t grp = w.grp;
+    const size_t gpr = w.groups_per_row;
+    const size_t pad_in = w.pad_cols;
+    const bool q4 = (w.flags & 1u) != 0;
+    const size_t max_b = std::min<size_t>(kMaxTile, 2048u / pad_in);
+    const bool q8_aligned = !q4 && ((reinterpret_cast<uintptr_t>(w.data) & 15u) == 0) &&
+                            ((w.row_bytes & 15u) == 0);
+
+    for (size_t r0 = 0; r0 < m; r0 += max_b) {
+        const size_t nb = std::min(max_b, m - r0);
+        // Quantize all `nb` rows in this tile once (zero-padding tail if in_dim < pad_in).
+        for (size_t b = 0; b < nb; b++) {
+            const float *xr = x + (r0 + b) * in_dim;
+            int8_t *xqb = tb.xq + b * pad_in;
+            for (size_t g = 0; g < gpr; g++) {
+                const size_t base = g * grp;
+                const size_t lim = std::min(in_dim - base, grp);
+                const float *xg = xr + base;
+                float mx = 0.0f;
+                for (size_t i = 0; i < lim; i++) {
+                    float a = xg[i] < 0 ? -xg[i] : xg[i];
+                    if (a > mx) mx = a;
+                }
+                float xsc = mx > 1e-12f ? (mx / 127.0f) : 1.0f;
+                float inv = mx > 1e-12f ? (127.0f / mx) : 0.0f;
+                tb.x_scales[g][b] = xsc;
+                int8_t *dst = xqb + base;
+                for (size_t i = 0; i < lim; i++) {
+                    int q = nearest_i(xg[i] * inv);
+                    if (q > 127) q = 127;
+                    if (q < -127) q = -127;
+                    dst[i] = int8_t(q);
+                }
+                for (size_t i = lim; i < grp; i++)
+                    dst[i] = 0;
+            }
+        }
+
+        // Stream weights once per tile; dot_s8_batch holds weights in q4..q7 across all `nb` rows.
+        for (size_t o = 0; o < out_dim; o++) {
+            const uint16_t *sc_row = w.scales + o * gpr;
+            const uint8_t *dat_row = w.data + o * w.row_bytes;
+            const float b0 = tb.bias[o];
+            for (size_t b = 0; b < nb; b++) tb.acc[b] = b0;
+
+            if (q4) {
+                for (size_t g = 0; g < gpr; g++) {
+                    unpack_q4_64(dat_row + g * 32u, tb.wbuf.u32);
+                    const float wsc = fp16_to_f32(sc_row[g]);
+                    const float *xs = tb.x_scales[g];
+                    dot_s8_batch<64>(tb.wbuf.i8, tb.xq + g * 64u, pad_in, nb, tb.dots);
+                    for (size_t b = 0; b < nb; b++)
+                        tb.acc[b] += float(tb.dots[b]) * (wsc * xs[b]);
+                }
+            } else if (grp == 64u) {
+                for (size_t g = 0; g < gpr; g++) {
+                    const int8_t *wp;
+                    if (q8_aligned) {
+                        wp = reinterpret_cast<const int8_t *>(dat_row + g * 64u);
+                    } else {
+                        memcpy(tb.wbuf.i8, dat_row + g * 64u, 64u);
+                        wp = tb.wbuf.i8;
+                    }
+                    const float wsc = fp16_to_f32(sc_row[g]);
+                    const float *xs = tb.x_scales[g];
+                    dot_s8_batch<64>(wp, tb.xq + g * 64u, pad_in, nb, tb.dots);
+                    for (size_t b = 0; b < nb; b++)
+                        tb.acc[b] += float(tb.dots[b]) * (wsc * xs[b]);
+                }
+            } else {
+                for (size_t g = 0; g < gpr; g++) {
+                    const int8_t *wp;
+                    if (q8_aligned) {
+                        wp = reinterpret_cast<const int8_t *>(dat_row + g * 32u);
+                    } else {
+                        memcpy(tb.wbuf.i8, dat_row + g * 32u, 32u);
+                        wp = tb.wbuf.i8;
+                    }
+                    const float wsc = fp16_to_f32(sc_row[g]);
+                    const float *xs = tb.x_scales[g];
+                    dot_s8_batch<32>(wp, tb.xq + g * 32u, pad_in, nb, tb.dots);
+                    for (size_t b = 0; b < nb; b++)
+                        tb.acc[b] += float(tb.dots[b]) * (wsc * xs[b]);
+                }
+            }
+
+            for (size_t b = 0; b < nb; b++) {
+                y[(r0 + b) * out_dim + o] = tb.acc[b];
+            }
+        }
+    }
+}
+
 // Linear: Y[m, out] = X[m, in] @ W[out, in]^T + bias[out]
-// Tiled across up to 8 input rows at once so each Q4/Q8 weight block is read
-// from flash-mmap and unpacked ONCE per tile instead of `m` times.
 void linear_apply(const TensorView &w, const TensorView *bias,
                   const float *x, size_t m, float *y, bool use_int8)
 {
@@ -191,97 +348,22 @@ void linear_apply(const TensorView &w, const TensorView *bias,
     const size_t in_dim = w.cols;
     const size_t grp = w.grp;
     const size_t gpr = w.groups_per_row;
+    const size_t pad_in = w.pad_cols;
     const bool q4 = (w.flags & 1u) != 0;
+
+    if (use_int8 && in_dim >= 32u && (grp == 64u || grp == 32u) && pad_in <= 512u && gpr <= 8u) {
+        LinearTileBuf tb;
+        if (bias) dequant_1d(*bias, tb.bias);
+        else memset(tb.bias, 0, out_dim * sizeof(float));
+        linear_apply_int8(w, x, m, y, tb);
+        return;
+    }
 
     float bias_buf[512];
     if (bias) {
         dequant_1d(*bias, bias_buf);
     } else {
         memset(bias_buf, 0, out_dim * sizeof(float));
-    }
-
-    // Use dynamic per-group int8 activation quantization + PIE SIMD when
-    // enabled and in_dim is a multiple of 32 (every big GEMM in LBQ9!).
-    if (use_int8 && (in_dim % 32u == 0) && (grp == 64u || grp == 32u) && in_dim <= 512u) {
-        constexpr size_t kMaxTile = 8;
-        const size_t max_b = (in_dim <= 256u) ? kMaxTile : 4u;
-        alignas(16) int8_t xq_buf[2048]; // >= max_b * in_dim (8*256 or 4*512)
-        alignas(16) int8_t wbuf[64];
-        float x_scales[kMaxTile][16];
-
-        for (size_t r0 = 0; r0 < m; r0 += max_b) {
-            const size_t nb = std::min(max_b, m - r0);
-            // Quantize all `nb` rows in this tile once.
-            for (size_t b = 0; b < nb; b++) {
-                const float *xr = x + (r0 + b) * in_dim;
-                int8_t *xqb = xq_buf + b * in_dim;
-                for (size_t g = 0; g < gpr; g++) {
-                    const float *xg = xr + g * grp;
-                    float mx = 0.0f;
-                    for (size_t i = 0; i < grp; i++) {
-                        float a = xg[i] < 0 ? -xg[i] : xg[i];
-                        if (a > mx) mx = a;
-                    }
-                    float xsc = mx > 1e-12f ? (mx / 127.0f) : 1.0f;
-                    float inv = mx > 1e-12f ? (127.0f / mx) : 0.0f;
-                    x_scales[b][g] = xsc;
-                    int8_t *dst = xqb + g * grp;
-                    for (size_t i = 0; i < grp; i++) {
-                        int q = nearest_i(xg[i] * inv);
-                        if (q > 127) q = 127;
-                        if (q < -127) q = -127;
-                        dst[i] = int8_t(q);
-                    }
-                }
-            }
-
-            // Stream weights once per tile, reusing each unpacked weight block across `nb` rows.
-            for (size_t o = 0; o < out_dim; o++) {
-                const uint16_t *sc_row = w.scales + o * gpr;
-                const uint8_t *dat_row = w.data + o * w.row_bytes;
-                float acc[kMaxTile];
-                const float b0 = bias_buf[o];
-                for (size_t b = 0; b < nb; b++) acc[b] = b0;
-
-                if (q4) {
-                    // grp == 64 always for q4
-                    for (size_t g = 0; g < gpr; g++) {
-                        unpack_q4_64(dat_row + g * 32u, wbuf);
-                        const float wsc = fp16_to_f32(sc_row[g]);
-                        const size_t goff = g * 64u;
-                        for (size_t b = 0; b < nb; b++) {
-                            int d = dot_s8<64>(xq_buf + b * in_dim + goff, wbuf);
-                            acc[b] += float(d) * (wsc * x_scales[b][g]);
-                        }
-                    }
-                } else if (grp == 64u) {
-                    for (size_t g = 0; g < gpr; g++) {
-                        memcpy(wbuf, dat_row + g * 64u, 64u);
-                        const float wsc = fp16_to_f32(sc_row[g]);
-                        const size_t goff = g * 64u;
-                        for (size_t b = 0; b < nb; b++) {
-                            int d = dot_s8<64>(xq_buf + b * in_dim + goff, wbuf);
-                            acc[b] += float(d) * (wsc * x_scales[b][g]);
-                        }
-                    }
-                } else {
-                    for (size_t g = 0; g < gpr; g++) {
-                        memcpy(wbuf, dat_row + g * 32u, 32u);
-                        const float wsc = fp16_to_f32(sc_row[g]);
-                        const size_t goff = g * 32u;
-                        for (size_t b = 0; b < nb; b++) {
-                            int d = dot_s8<32>(xq_buf + b * in_dim + goff, wbuf);
-                            acc[b] += float(d) * (wsc * x_scales[b][g]);
-                        }
-                    }
-                }
-
-                for (size_t b = 0; b < nb; b++) {
-                    y[(r0 + b) * out_dim + o] = acc[b];
-                }
-            }
-        }
-        return;
     }
 
     // Scalar Q4/Q8 x f32 path (exact parity with Rust reference!)
@@ -302,8 +384,8 @@ void linear_apply(const TensorView &w, const TensorView *bias,
                     const uint8_t *p = dat_row + base / 2u;
                     for (size_t i = 0; i < lim; i += 2) {
                         uint8_t b = p[i / 2u];
-                        gsum += xg[i] * float(kNib.pair[b][0]);
-                        if (i + 1 < lim) gsum += xg[i + 1] * float(kNib.pair[b][1]);
+                        gsum += xg[i] * float(kNib.lo(b));
+                        if (i + 1 < lim) gsum += xg[i + 1] * float(kNib.hi(b));
                     }
                 } else {
                     const int8_t *p = reinterpret_cast<const int8_t *>(dat_row + base);
@@ -349,9 +431,7 @@ inline float fast_exp_neg(float x)
     if (z > 80.0f) z = 80.0f;
     int n = nearest_i(z * 1.44269504f);
     float r = z - float(n) * 0.69314718f;
-    uint32_t u = uint32_t(n + 127) << 23;
-    float scale;
-    memcpy(&scale, &u, 4);
+    float scale = bits_to_f32(uint32_t(n + 127) << 23);
     return scale * (1.0f + r * (1.0f + r * (0.5f + r * (0.16666667f + r * (0.04166667f + 0.00833333f * r)))));
 }
 
@@ -587,7 +667,7 @@ bool NetworkView::encode(const uint16_t *chars, const std::vector<std::vector<ui
                 }
                 float sum = 0.0f;
                 for (size_t kj = 0; kj < T; kj++) {
-                    aw[kj] = expf(aw[kj] - mx);
+                    aw[kj] = fast_exp_neg(mx - aw[kj]);
                     sum += aw[kj];
                 }
                 float inv = 1.0f / sum;
@@ -700,7 +780,7 @@ bool NetworkView::score_with_context(const float *x, size_t T,
         memcpy(dst + off, edge_feats8 + idx * 8, 8 * sizeof(float));
     }
 
-    linear_apply(T_tail_w, &T_tail_b, tail_in, E, edge_hid, false); // tail=56 scalar
+    linear_apply(T_tail_w, &T_tail_b, tail_in, E, edge_hid, use_int8_); // tail=56 -> pad 64 PIE
     for (size_t idx = 0; idx < E; idx++) {
         size_t i = arcs[idx].start;
         size_t j = arcs[idx].end;
@@ -715,7 +795,7 @@ bool NetworkView::score_with_context(const float *x, size_t T,
             hr[k] = silu_f(v);
         }
     }
-    linear_apply(T_eout_w, &T_eout_b, edge_hid, E, scores7_out.data(), false); // out=7 tiny
+    linear_apply(T_eout_w, &T_eout_b, edge_hid, E, scores7_out.data(), use_int8_); // in=64, out=7 PIE
     return true;
 }
 
@@ -826,7 +906,7 @@ bool NetworkView::prosody_with_context(const uint8_t *ids3, const float *feats24
             auto T_lw  = parse_tensor(tensor_ptr(ti++));
             auto T_lb  = parse_tensor(tensor_ptr(ti++));
             layer_norm(bx, M, PHRASE, T_fng, T_fnb, bnorm);
-            linear_apply(T_lw, &T_lb, bnorm, M, bout, false); // out=5 tiny
+            linear_apply(T_lw, &T_lb, bnorm, M, bout, use_int8_); // in=64, out=5 PIE
             for (size_t i = 0; i < M * 5; i++) htot[i] += bout[i];
         }
         float inv_b = 1.0f / float(pc);
