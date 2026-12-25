@@ -68,12 +68,18 @@ typedef enum {
     WW_VAD_SILERO,       /* runner emits SPEECH_START/END from the VAD model */
 } ww_vad_mode_t;
 
+typedef enum {
+    WW_MODEL_HEY_MUSE = 0,
+    WW_MODEL_NEE_GOMA = 1,
+} ww_model_id_t;
+
 typedef struct {
     const uint8_t *model;        /* .pte bytes (kept by the caller); NULL uses the embedded model */
     size_t model_len;
     uint32_t sample_rate_hz;     /* must be 16000 for the current front end */
     ww_sensitivity_t sensitivity;
     ww_vad_mode_t vad;
+    ww_model_id_t model_id;      /* embedded model selection when model == NULL */
 } ww_config_t;
 
 typedef struct ww_runner ww_runner_t;

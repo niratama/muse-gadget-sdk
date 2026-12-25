@@ -68,6 +68,10 @@
 /* models/hey_muse.pte, embedded 16-aligned by hey_muse_pte.S.in. */
 extern "C" const uint8_t _binary_hey_muse_pte_start[];
 extern "C" const uint8_t _binary_hey_muse_pte_end[];
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+extern "C" const uint8_t _binary_nee_goma_pte_start[];
+extern "C" const uint8_t _binary_nee_goma_pte_end[];
+#endif
 
 using executorch::aten::ScalarType;
 using executorch::aten::Tensor;
@@ -469,11 +473,24 @@ ww_runner_t *ww_runner_create(const ww_config_t *cfg)
     r->cfg = effective;
     ww_detector_init(&r->detector, effective.sensitivity);
 
+    float input_scale = WW_MODEL_HEY_MUSE_INPUT_SCALE;
     r->pte = effective.model;
     r->pte_len = effective.model_len;
     if (r->pte == nullptr || r->pte_len == 0) {
-        r->pte = _binary_hey_muse_pte_start;
-        r->pte_len = (size_t)(_binary_hey_muse_pte_end - _binary_hey_muse_pte_start);
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+        if (effective.model_id == WW_MODEL_NEE_GOMA) {
+            r->pte = _binary_nee_goma_pte_start;
+            r->pte_len = (size_t)(_binary_nee_goma_pte_end - _binary_nee_goma_pte_start);
+            input_scale = WW_MODEL_NEE_GOMA_INPUT_SCALE;
+            r->detector.cutoff = effective.sensitivity == WW_SENSITIVITY_LOW  ? 0.85f
+                               : effective.sensitivity == WW_SENSITIVITY_HIGH ? 0.55f
+                                                                              : 0.72f;
+        } else
+#endif
+        {
+            r->pte = _binary_hey_muse_pte_start;
+            r->pte_len = (size_t)(_binary_hey_muse_pte_end - _binary_hey_muse_pte_start);
+        }
     }
     /* Program::load needs the program aligned to alignof(max_align_t): 8
      * on the ESP32, 16 on x86-64 hosts. 16 covers both. */
@@ -493,6 +510,7 @@ ww_runner_t *ww_runner_create(const ww_config_t *cfg)
 
     executorch::runtime::runtime_init();
     r->frontend = ww_frontend_create();
+    ww_frontend_set_input_scale(r->frontend, input_scale);
     r->io = static_cast<uint8_t *>(ww_alloc(round16(WW_MODEL_INPUT_BYTES) + kAlign + WW_MODEL_STATE_BYTES));
     if (r->frontend == nullptr || r->io == nullptr) {
         WW_LOGE("no memory for the front end");

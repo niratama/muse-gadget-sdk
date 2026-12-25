@@ -991,6 +991,43 @@ void muse_settings_set_wakeword_on(bool on)
 {
     muse_settings_set_wakeword_mode(on ? 2 : 0);
 }
+
+#define MUSE_SETTINGS_KEY_WAKEWORD_MODEL "ww_model"
+static int s_wakeword_model;
+static bool s_wakeword_model_loaded;
+
+int muse_settings_wakeword_model(void)
+{
+    if (!s_wakeword_model_loaded) {
+        uint8_t b = 0;
+        if (nvs_get_u8(s_nvs, MUSE_SETTINGS_KEY_WAKEWORD_MODEL, &b) == ESP_OK && b <= 1) {
+            s_wakeword_model = (int)b;
+        } else {
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+            s_wakeword_model = 1;
+#else
+            s_wakeword_model = 0;
+#endif
+        }
+#if !CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+        s_wakeword_model = 0;
+#endif
+        s_wakeword_model_loaded = true;
+    }
+    return s_wakeword_model;
+}
+
+void muse_settings_set_wakeword_model(int model)
+{
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    model = model ? 1 : 0;
+#else
+    model = 0;
+#endif
+    s_wakeword_model = model;
+    s_wakeword_model_loaded = true;
+    save_u8(MUSE_SETTINGS_KEY_WAKEWORD_MODEL, (uint8_t)model);
+}
 #endif
 
 #if CONFIG_MUSE_PHOTO_NOTES

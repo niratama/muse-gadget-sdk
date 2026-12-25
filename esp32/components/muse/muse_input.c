@@ -3825,21 +3825,27 @@ static bool console_command(char *line, bool whole)
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     if (!strcmp(line, "wake") || !strcmp(line, "wake.on") || !strcmp(line, "wake.off") ||
-        !strcmp(line, "wake.screen") || !strcmp(line, "wake.usb")) {
+        !strcmp(line, "wake.screen") || !strcmp(line, "wake.usb") ||
+        !strcmp(line, "wake.goma") || !strcmp(line, "wake.muse")) {
         if (!strcmp(line, "wake.off")) {
             muse_wakeword_set_mode(MUSE_WAKE_OFF);
         } else if (!strcmp(line, "wake.screen")) {
             muse_wakeword_set_mode(MUSE_WAKE_SCREEN);
         } else if (!strcmp(line, "wake.usb") || !strcmp(line, "wake.on")) {
             muse_wakeword_set_mode(MUSE_WAKE_SCREEN_USB);
+        } else if (!strcmp(line, "wake.goma")) {
+            muse_wakeword_set_model(MUSE_WAKE_MODEL_NEE_GOMA);
+        } else if (!strcmp(line, "wake.muse")) {
+            muse_wakeword_set_model(MUSE_WAKE_MODEL_HEY_MUSE);
         }
         muse_wakeword_status_t st;
         muse_wakeword_status(&st);
         const char *m = st.mode == MUSE_WAKE_SCREEN ? "screen"
                       : st.mode == MUSE_WAKE_SCREEN_USB ? "usb" : "off";
-        printf("@wake {\"enabled\":%s,\"listening\":%s,\"mode\":\"%s\",\"runner\":\"%s\",\"wakes\":%u,\"cancels\":%u,"
+        printf("@wake {\"enabled\":%s,\"listening\":%s,\"mode\":\"%s\",\"model\":\"%s\",\"runner\":\"%s\",\"wakes\":%u,\"cancels\":%u,"
                "\"submits\":%u,\"drops\":%u}\n",
-               st.enabled ? "true" : "false", st.listening ? "true" : "false", m, st.runner,
+               st.enabled ? "true" : "false", st.listening ? "true" : "false", m,
+               muse_wakeword_model_name(st.model), st.runner,
                (unsigned)st.wakes, (unsigned)st.cancels, (unsigned)st.submits,
                (unsigned)st.dropped_frames);
         fflush(stdout);

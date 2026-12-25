@@ -85,15 +85,16 @@ loss = loss_final + 1.0 * loss_neg_mean + 1.5 * loss_neg_max
 ## 6. ファームウェアへの組み込み
 
 1. 生成した `.pte` を `esp32/components/muse_wakeword/models/<name>.pte` へ配置
-2. [`esp32/components/muse_wakeword/Kconfig`](../../muse_wakeword/Kconfig) と [`CMakeLists.txt`](../../muse_wakeword/CMakeLists.txt) で `.pte` を切り替えられるようにする（例: `CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA=y`）
-3. [`esp32/components/muse_wakeword/ww_model.h`](../../muse_wakeword/ww_model.h) の `WW_MODEL_INPUT_SCALE` を、エクスポート時に記録した `input_qparams[0].scale` の値へ更新する（モデルを再エクスポートするたびに必ず同期）
-4. [`esp32/components/muse_wakeword/ww_detector.c`](../../muse_wakeword/ww_detector.c) の感度別カットオフ（`LOW` / `DEFAULT` / `HIGH`）をオフライン評価に合わせて設定（`nee_goma.pte` は `0.85` / `0.72` / `0.55`）
-5. UI 表示文言を [`esp32/components/muse/muse_lang.c`](../../muse/muse_lang.c) および [`ui/msw_wake_ui.inc`](../ui/msw_wake_ui.inc) に反映し、`esp32/devices/sdkconfig.musestopwatch` でモデルを有効化してビルド・書き込み
+2. [`esp32/components/muse_wakeword/CMakeLists.txt`](../../muse_wakeword/CMakeLists.txt) と `.S.in` で `hey_muse.pte` とカスタム `.pte` を両方 16-byte align で Flash へ埋め込む（1 モデル約 22.4 KB、実行時 RAM 追加ゼロ）
+3. [`esp32/components/muse_wakeword/ww_model.h`](../../muse_wakeword/ww_model.h) にエクスポート時の `input_qparams[0].scale`（例: `WW_MODEL_NEE_GOMA_INPUT_SCALE`）を記録（モデル再エクスポートごとに必ず同期）
+4. [`esp32/components/muse_wakeword/ww_runner_espnn.cpp`](../../muse_wakeword/ww_runner_espnn.cpp) で `model_id` ごとの `.pte`・入力スケール・感度別カットオフ（`nee_goma.pte` は `0.85` / `0.72` / `0.55`）を選択し、`ww_frontend_set_input_scale()` で適用
+5. [`esp32/components/muse/muse_wakeword_glue.c`](../../muse/muse_wakeword_glue.c) と [`ui/msw_wake_ui.inc`](../ui/msw_wake_ui.inc) により、**設定 > ウェイクワード > フレーズ**（またはシリアル `>wake.goma` / `>wake.muse`）から再起動なしでランナーを切り替え可能（選択は NVS `ww_model` へ保存）
 
 ## 7. 実機確認コマンド
 
 シリアルコンソールで以下を確認します。
 
-- `>wake`: `runner: "executorch"`, `listening: true`, `drops: 0`、無音で `wakes` が増えないこと
+- `>wake`: `runner: "executorch"`, `model: "nee_goma"` / `"hey_muse"`, `listening: true`, `drops: 0`、無音で `wakes` が増えないこと
+- `>wake.goma` / `>wake.muse`: 実行時のモデル切替（再起動なしでランナー再生成）
 - `>msw.mem`: 内部 RAM・PSRAM 残量（ローカル TTS 併用時は `psram` に十分な余白があること）
 - 推論負荷ログ: `ww: 500 inferences: avg ~1.2 ms`（30 ms 周期に対して約 4% の CPU 負荷）

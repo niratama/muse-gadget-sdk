@@ -10,8 +10,8 @@ M5Stack StopWatch（ESP32-S3R8 / 16 MiB Flash / 8 MiB Octal PSRAM / 466×466 円
   - `sanoTTS-jp` も同一フラッシュ上に共存しており、シリアルから `>msw.tts.cfg engine=sano` / `engine=chibi` で切り替え可能。
 - **Muse ライブ音声通話（`CONFIG_MUSE_REALTIME_VOICE=y`）**
   - 本家のリアルタイム音声通話を有効化（**設定 > サウンド > ボイスノート優先** で従来のボイスノート＋ローカル読み上げへ切替可）。
-- **ウェイクワード（`CONFIG_MUSE_WAKEWORD_ENABLE=y` / ExecuTorch `"ねぇ、ごま"` / `"Hey Muse"`）**
-  - 本家標準の ExecuTorch + ESP-NN ストリーミング MixedNet を有効化し、StopWatch 既定では日本語カスタムウェイクワード **「ねぇ、ごま」**（`CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA=y`、Kconfig で `"Hey Muse"` へ切替可）を搭載（ウェイクワード起動時はボイスノート＋ローカル日本語読み上げとして動作）。
+- **ウェイクワード（`CONFIG_MUSE_WAKEWORD_ENABLE=y` / ExecuTorch `"ねぇ、ごま"` & `"Hey Muse"` 実行時切替）**
+  - 本家標準の ExecuTorch + ESP-NN ストリーミング MixedNet を有効化し、`nee_goma.pte` と `hey_muse.pte` の両モデルを Flash へ同梱（`CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA=y`、既定は **「ねぇ、ごま」**）。**設定 > ウェイクワード > フレーズ** またはシリアル（`>wake.goma` / `>wake.muse`）で再起動なしに切り替え可能（NVS `ww_model` へ保存、ウェイクワード起動時はボイスノート＋ローカル日本語読み上げとして動作）。
   - カスタムウェイクワードの学習・量子化・`.pte` エクスポート・組み込み手順は [`docs/custom_wakeword_guide.md`](docs/custom_wakeword_guide.md) を参照。
   - StopWatch 向けの 3 段階バッテリー保護（**オフ / 画面点灯中のみ / 点灯中 + USB**、電池＋画面消灯中は必ずスリープ）を統合（**設定 > ウェイクワード**、シリアル `>wake.off` / `>wake.screen` / `>wake.usb`）。
   - `sound.play` を維持したまま Voice session の PSRAM バッファ（`MP3_BUF` 128 KiB / `IN_BYTES` 2 秒 / `OUT_BYTES` 1 秒）と録音終了時のオフライン退避バッファ（`s_rec`）縮小を調整し、ウェイクワード＋ローカル TTS（LexiBit + `chibi-tts`）併用時の PSRAM 余白を確保。

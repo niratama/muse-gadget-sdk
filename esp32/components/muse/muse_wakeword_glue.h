@@ -47,10 +47,16 @@ typedef enum {
     MUSE_WAKE_SCREEN_USB = 2,   /* while the screen is on, or USB powered */
 } muse_wakeword_mode_t;
 
+typedef enum {
+    MUSE_WAKE_MODEL_HEY_MUSE = 0,
+    MUSE_WAKE_MODEL_NEE_GOMA = 1,
+} muse_wakeword_model_t;
+
 typedef struct {
     bool enabled;
     bool listening;
     int mode;    /* muse_wakeword_mode_t */
+    int model;   /* muse_wakeword_model_t */
     const char *runner;
     int state;   /* muse_ww_state_t, kept as int to stay dependency-free */
     uint32_t wakes, cancels, submits, conversions, suppressed_wakes;
@@ -79,6 +85,9 @@ void muse_wakeword_set_enabled(bool on);
 bool muse_wakeword_enabled(void);
 void muse_wakeword_set_mode(int mode);
 int muse_wakeword_mode(void);
+void muse_wakeword_set_model(int model);
+int muse_wakeword_model(void);
+const char *muse_wakeword_model_name(int model);
 /* Whether wake word listening should keep codecs/CPU awake when asleep on battery.
  * museStopWatch: always false (Screen on / Screen on + USB both rest on battery+asleep). */
 bool muse_wakeword_keeps_awake(void);
@@ -136,6 +145,9 @@ static inline void muse_wakeword_set_enabled(bool on) { (void)on; }
 static inline bool muse_wakeword_enabled(void) { return false; }
 static inline void muse_wakeword_set_mode(int mode) { (void)mode; }
 static inline int muse_wakeword_mode(void) { return MUSE_WAKE_OFF; }
+static inline void muse_wakeword_set_model(int model) { (void)model; }
+static inline int muse_wakeword_model(void) { return MUSE_WAKE_MODEL_HEY_MUSE; }
+static inline const char *muse_wakeword_model_name(int model) { (void)model; return "hey_muse"; }
 static inline bool muse_wakeword_keeps_awake(void) { return false; }
 static inline bool muse_wakeword_turn_wanted(uint32_t disables) { (void)disables; return false; }
 static inline bool muse_wakeword_listening(void) { return false; }

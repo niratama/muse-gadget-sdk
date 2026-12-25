@@ -44,6 +44,7 @@ typedef void (*ww_frontend_frame_fn)(void *ctx, const int8_t features[WW_MODEL_F
 ww_frontend_t *ww_frontend_create(void);
 void ww_frontend_destroy(ww_frontend_t *frontend);
 void ww_frontend_reset(ww_frontend_t *frontend);
+void ww_frontend_set_input_scale(ww_frontend_t *frontend, float scale);
 
 /* Returns the number of feature frames emitted. callback may be NULL. */
 size_t ww_frontend_push(ww_frontend_t *frontend, const int16_t *pcm, size_t frames,

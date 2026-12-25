@@ -51,6 +51,7 @@ static int populate_state(const struct FrontendConfig *config, struct FrontendSt
 
 struct ww_frontend {
     struct FrontendState state;
+    float input_scale;
 };
 
 ww_frontend_t *ww_frontend_create(void)
@@ -77,6 +78,7 @@ ww_frontend_t *ww_frontend_create(void)
     if (frontend == NULL) {
         return NULL;
     }
+    frontend->input_scale = WW_MODEL_INPUT_SCALE;
     if (!populate_state(&config, &frontend->state, 16000)) {
         /* It stops at the first failed allocation and keeps the earlier
          * ones; it zeroes the state first, so freeing all of it is safe. */
@@ -103,13 +105,25 @@ void ww_frontend_reset(ww_frontend_t *frontend)
     }
 }
 
-int8_t ww_frontend_quantize(uint16_t value)
+void ww_frontend_set_input_scale(ww_frontend_t *frontend, float scale)
+{
+    if (frontend != NULL && scale > 0.0f) {
+        frontend->input_scale = scale;
+    }
+}
+
+static int8_t quantize_scaled(uint16_t value, float scale)
 {
     /* As microWakeWord's C runners do it: the feature in float, then
      * round to nearest. */
     const float feature = (float)value * 0.0390625f;
-    const long q = lrintf(feature / WW_MODEL_INPUT_SCALE) + WW_MODEL_INPUT_ZERO_POINT;
+    const long q = lrintf(feature / scale) + WW_MODEL_INPUT_ZERO_POINT;
     return (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
+}
+
+int8_t ww_frontend_quantize(uint16_t value)
+{
+    return quantize_scaled(value, WW_MODEL_INPUT_SCALE);
 }
 
 size_t ww_frontend_push(ww_frontend_t *frontend, const int16_t *pcm, size_t frames,
@@ -127,7 +141,7 @@ size_t ww_frontend_push(ww_frontend_t *frontend, const int16_t *pcm, size_t fram
         if (out.values != NULL && out.size == WW_MODEL_FEATURES) {
             int8_t features[WW_MODEL_FEATURES];
             for (size_t i = 0; i < WW_MODEL_FEATURES; i++) {
-                features[i] = ww_frontend_quantize(out.values[i]);
+                features[i] = quantize_scaled(out.values[i], frontend->input_scale);
             }
             emitted++;
             if (callback != NULL) {

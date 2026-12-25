@@ -86,6 +86,8 @@ static bool s_started;
  * s_playback, s_ptt_turn and s_pending_* muse_voice; s_applied_* and the
  * rest the wake task. */
 static volatile int s_mode;          /* desired muse_wakeword_mode_t */
+static volatile int s_model;         /* desired muse_wakeword_model_t */
+static int s_applied_model;          /* wake task only */
 /* Disable generation: bumped by every disable. A press carries the value
  * from when its wake was heard, and muse_voice drops the turn once it
  * moves (muse_wakeword_turn_wanted): audio already streamed has left, but
@@ -139,6 +141,47 @@ bool muse_wakeword_enabled(void)
 int muse_wakeword_mode(void)
 {
     return s_started ? s_mode : MUSE_WAKE_OFF;
+}
+
+const char *muse_wakeword_model_name(int model)
+{
+    return model == MUSE_WAKE_MODEL_NEE_GOMA ? "nee_goma" : "hey_muse";
+}
+
+int muse_wakeword_model(void)
+{
+    return s_started ? s_model : muse_settings_wakeword_model();
+}
+
+void muse_wakeword_set_model(int model)
+{
+#if CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA
+    model = (model == MUSE_WAKE_MODEL_NEE_GOMA) ? MUSE_WAKE_MODEL_NEE_GOMA : MUSE_WAKE_MODEL_HEY_MUSE;
+#else
+    model = MUSE_WAKE_MODEL_HEY_MUSE;
+#endif
+    muse_settings_set_wakeword_model(model);
+    if (!s_started) {
+        return;
+    }
+    s_model = model;
+    muse_state_nudge();
+}
+
+static ww_config_t make_runner_cfg(int model)
+{
+    return (ww_config_t){
+        .sample_rate_hz = MUSE_AUDIO_RATE,
+#if CONFIG_MUSE_WAKEWORD_SENSITIVITY_LOW
+        .sensitivity = WW_SENSITIVITY_LOW,
+#elif CONFIG_MUSE_WAKEWORD_SENSITIVITY_HIGH
+        .sensitivity = WW_SENSITIVITY_HIGH,
+#else
+        .sensitivity = WW_SENSITIVITY_DEFAULT,
+#endif
+        .vad = WW_VAD_ENERGY,
+        .model_id = (model == MUSE_WAKE_MODEL_NEE_GOMA) ? WW_MODEL_NEE_GOMA : WW_MODEL_HEY_MUSE,
+    };
 }
 
 bool muse_wakeword_keeps_awake(void)
@@ -298,7 +341,9 @@ static void tick(const muse_wakeword_input_t *in)
         s_armed_us = esp_timer_get_time();
         s_arm_gen = atomic_load(&s_disables);
         muse_state_set_asleep(false);   /* like a talk press: the prompt must be seen */
-        (void)muse_state_set_caption_owned("HEY MUSE HEARD - SPEAK NOW");   /* research never covers it */
+        (void)muse_state_set_caption_owned(s_applied_model == MUSE_WAKE_MODEL_NEE_GOMA
+                                               ? "NEE GOMA HEARD - SPEAK NOW"
+                                               : "HEY MUSE HEARD - SPEAK NOW");   /* research never covers it */
     }
     if (act & MUSE_WW_ACTION_POST_PTT_DOWN) {
         /* The seed is the pre-roll through this chunk (at most 1 s). The
@@ -391,6 +436,21 @@ static void apply_requests(void)
         ww_runner_set_listening(s_runner, on);
         ESP_LOGI(TAG, "listening %s (mode=%s, runner=%s)", on ? "on" : "off",
                  mode_name(s_mode), muse_wakeword_runner_kind());
+    }
+    if (s_model != s_applied_model) {
+        int want = s_model;
+        ww_runner_destroy(s_runner);
+        ww_config_t cfg = make_runner_cfg(want);
+        s_runner = ww_runner_create(&cfg);
+        s_applied_model = want;
+        s_runner_ok = s_runner != NULL && ww_runner_ok(s_runner);
+        if (s_runner) {
+            ww_runner_set_listening(s_runner, s_applied_enabled);
+            ww_runner_set_suppressed(s_runner, s_applied_playback || s_applied_ptt_turn);
+        }
+        muse_ww_ring_clear(&s_pre);
+        ESP_LOGI(TAG, "wake word model switched to %s (%s)", muse_wakeword_model_name(want),
+                 s_runner_ok ? "ok" : "failed");
     }
     if (s_turn_end_req) {
         s_turn_end_req = false;
@@ -516,17 +576,8 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
     s_hist_slots = heap_caps_malloc(MUSE_WAKEWORD_BACKLOG_CHUNKS * sizeof(*s_hist_slots), MUSE_BIG_CAPS);
     int16_t *pre_storage = heap_caps_malloc(PRE_FRAMES * sizeof(int16_t), MUSE_BIG_CAPS);
     s_snap = heap_caps_malloc(PRE_FRAMES * sizeof(int16_t), MUSE_BIG_CAPS);
-    ww_config_t cfg = {
-        .sample_rate_hz = MUSE_AUDIO_RATE,
-#if CONFIG_MUSE_WAKEWORD_SENSITIVITY_LOW
-        .sensitivity = WW_SENSITIVITY_LOW,
-#elif CONFIG_MUSE_WAKEWORD_SENSITIVITY_HIGH
-        .sensitivity = WW_SENSITIVITY_HIGH,
-#else
-        .sensitivity = WW_SENSITIVITY_DEFAULT,
-#endif
-        .vad = WW_VAD_ENERGY,
-    };
+    s_model = s_applied_model = muse_settings_wakeword_model();
+    ww_config_t cfg = make_runner_cfg(s_model);
     s_runner = (s_tap && s_hist_slots && pre_storage && s_snap) ? ww_runner_create(&cfg) : NULL;
     if (!s_runner) {
         if (s_tap) {
@@ -587,6 +638,7 @@ void muse_wakeword_status(muse_wakeword_status_t *out)
         .enabled = muse_wakeword_enabled(),
         .listening = muse_wakeword_listening(),
         .mode = muse_wakeword_mode(),
+        .model = muse_wakeword_model(),
         .runner = muse_wakeword_runner_kind(),
         .state = s_state_snap,
         .wakes = s_stats_snap.wakes,

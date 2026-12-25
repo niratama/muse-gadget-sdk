@@ -1,0 +1,21 @@
+/*
+ * Aligned embed of models/nee_goma.pte, configured by CMakeLists.txt
+ * when CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA is enabled.
+ */
+    .section .rodata.embedded, "a"
+    .balign 16
+    .global nee_goma_pte
+    .global _binary_nee_goma_pte_start
+nee_goma_pte:
+_binary_nee_goma_pte_start:
+    .incbin "@NEE_GOMA_PTE_PATH@"
+    .global _binary_nee_goma_pte_end
+_binary_nee_goma_pte_end:
+    .balign 4
+    .global nee_goma_pte_length
+nee_goma_pte_length:
+    .long @NEE_GOMA_PTE_LEN@
+#if defined(__linux__) && defined(__ELF__)
+    .hidden nee_goma_pte, _binary_nee_goma_pte_start, _binary_nee_goma_pte_end, nee_goma_pte_length
+    .section .note.GNU-stack, "", %progbits
+#endif

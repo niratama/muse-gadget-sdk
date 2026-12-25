@@ -29,16 +29,20 @@ if(CONFIG_MUSE_WAKEWORD_ENABLE)
     # Not EMBED_FILES: its generated asm has no alignment directive,
     # and ExecuTorch Program::load requires aligned program data.
     # hey_muse_pte.S.in embeds the model 16-aligned in flash instead.
-    if(CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA)
-        set(HEY_MUSE_PTE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/models/nee_goma.pte")
-    else()
-        set(HEY_MUSE_PTE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/models/hey_muse.pte")
-    endif()
+    set(HEY_MUSE_PTE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/models/hey_muse.pte")
     file(SIZE "${HEY_MUSE_PTE_PATH}" HEY_MUSE_PTE_LEN)
     configure_file(hey_muse_pte.S.in "${CMAKE_CURRENT_BINARY_DIR}/hey_muse_pte.S" @ONLY)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/hey_muse_pte.S"
                                 PROPERTIES OBJECT_DEPENDS "${HEY_MUSE_PTE_PATH}")
     list(APPEND srcs "${CMAKE_CURRENT_BINARY_DIR}/hey_muse_pte.S")
+    if(CONFIG_MUSE_WAKEWORD_MODEL_NEE_GOMA)
+        set(NEE_GOMA_PTE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/models/nee_goma.pte")
+        file(SIZE "${NEE_GOMA_PTE_PATH}" NEE_GOMA_PTE_LEN)
+        configure_file(nee_goma_pte.S.in "${CMAKE_CURRENT_BINARY_DIR}/nee_goma_pte.S" @ONLY)
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/nee_goma_pte.S"
+                                    PROPERTIES OBJECT_DEPENDS "${NEE_GOMA_PTE_PATH}")
+        list(APPEND srcs "${CMAKE_CURRENT_BINARY_DIR}/nee_goma_pte.S")
+    endif()
     list(APPEND includes "include")
 endif()
 
