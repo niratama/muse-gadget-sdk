@@ -97,5 +97,6 @@
     "lang_pack", "emote_gen",          /* partitions_opengnd_sku01.csv: OpenGND's assets */                      \
     "epd_home",                        /* the Olighker e-paper's table: its vendor's, kept in place */           \
     "sano_model", "sano_dict",         /* partitions_musestopwatch.csv: sanoTTS-jp model and dictionary */       \
+    "lexibit_data",                    /* partitions_musestopwatch.csv: LexiBit-Yomi flash-mmap bundle */      \
     "chibi_model",                     /* partitions_musestopwatch.csv: chibi-tts distilled model */             \
     "msw_font"                         /* partitions_musestopwatch.csv: Noto Sans JP font bitmaps */
